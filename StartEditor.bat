@@ -1,0 +1,1 @@
+"D:\Games\EpicGames\UE_5.8\Engine\Binaries\Win64\UnrealEditor.exe" "D:\Source\Repos\OffworldMining\OffworldMining.uproject"
