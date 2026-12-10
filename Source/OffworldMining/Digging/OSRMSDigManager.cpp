@@ -104,12 +104,26 @@ void AOSRMSDigManager::OnBlockDug(const FOSRMSBlockCoord& Block)
 void AOSRMSDigManager::Deliver(const int32* Amounts)
 {
 	int64 Sum = 0;
-	for (int32 i = 0; i < 5; ++i)
+	for (int32 i = 0; i < OSRMSVoxelConstants::ResourceCount; ++i)
 	{
 		StockE[i] += Amounts[i];
 		Sum += Amounts[i];
 	}
-	UE_LOG(LogOSRMSVoxel, Log, TEXT("Aflevering: %lld E"), Sum);
+	UE_LOG(LogOSRMSVoxel, Log, TEXT("Delivery: %lld E"), Sum);
+}
+
+int32 AOSRMSDigManager::TakeRockForStoneComposite(int32 Amount)
+{
+	const int32 RockIndex = int32(EOSRMSResource::Rock);
+	const int32 SilicateIndex = int32(EOSRMSResource::SilicateRock);
+
+	const int64 FromRock = FMath::Min<int64>(StockE[RockIndex], Amount);
+	StockE[RockIndex] -= FromRock;
+
+	const int64 FromSilicate = FMath::Min<int64>(StockE[SilicateIndex], int64(Amount) - FromRock);
+	StockE[SilicateIndex] -= FromSilicate;
+
+	return int32(FromRock + FromSilicate);
 }
 
 void AOSRMSDigManager::Tick(float DeltaSeconds)
@@ -125,6 +139,7 @@ void AOSRMSDigManager::Tick(float DeltaSeconds)
 	TArray<FOSRMSBlockCoord> Dirty = MoveTemp(DirtyBlocks);
 	DirtyBlocks.Reset();
 
+	// Rebuild every chunk within 3 blocks of a dug block, because the smooth surface reaches beyond the block itself.
 	for (TActorIterator<AOSRMSVoxelDebugChunk> It(World); It; ++It)
 	{
 		for (const FOSRMSBlockCoord& B : Dirty)
@@ -147,18 +162,20 @@ void AOSRMSDigManager::LogStatus() const
 		{
 			++DiggerCount;
 			const FVector P = It->GetPositionMeters();
-			UE_LOG(LogOSRMSVoxel, Log, TEXT("  Digger %d: %s, lading %d E, positie (%.1f, %.1f, %.1f)"),
+			UE_LOG(LogOSRMSVoxel, Log, TEXT("  Digger %d: %s, load %d E, position (%.1f, %.1f, %.1f)"),
 				DiggerCount, It->GetStateText(), It->GetLoadTotal(), P.X, P.Y, P.Z);
 		}
 	}
 
 	int64 Total = 0;
-	for (int32 i = 0; i < 5; ++i)
+	FString StockText;
+	for (int32 i = 0; i < OSRMSVoxelConstants::ResourceCount; ++i)
 	{
 		Total += StockE[i];
+		StockText += FString::Printf(TEXT("%s %lld E%s"), OSRMSGetResourceName(i), StockE[i],
+			(i + 1 < OSRMSVoxelConstants::ResourceCount) ? TEXT(", ") : TEXT(""));
 	}
-	UE_LOG(LogOSRMSVoxel, Log, TEXT("Diggers: %d | wachtende blokken: %d (geclaimd %d) | gegraven: %d | tijdschaal %.0fx"),
+	UE_LOG(LogOSRMSVoxel, Log, TEXT("Diggers: %d | pending blocks: %d (claimed %d) | dug: %d | time scale %.0fx"),
 		DiggerCount, Pending.Num(), Claimed.Num(), TotalDug, TimeScale);
-	UE_LOG(LogOSRMSVoxel, Log, TEXT("Voorraad: Rock %lld E, IronOre %lld E, Carbon %lld E, CopperOre %lld E, Uranium %lld E | totaal %lld E"),
-		StockE[0], StockE[1], StockE[2], StockE[3], StockE[4], Total);
+	UE_LOG(LogOSRMSVoxel, Log, TEXT("Stock: %s | total %lld E"), *StockText, Total);
 }

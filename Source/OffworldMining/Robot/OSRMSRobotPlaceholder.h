@@ -1,4 +1,4 @@
-// DEV-03 Startertestomgeving: tijdelijke placeholder voor een startrobot.
+// DEV-03 Starter test environment: temporary placeholder for a starter robot.
 
 #pragma once
 
@@ -9,8 +9,8 @@
 class UStaticMeshComponent;
 
 /**
- * Tijdelijke, zichtbare placeholder voor een startrobot (Digger of Builder) in de startopstelling.
- * Bevat bewust geen besturing, AI, taken of andere spelmechaniek (die horen bij latere DEV-pakketten).
+ * Temporary, visible placeholder for a starter robot (Digger or Builder) in the starter setup.
+ * Deliberately contains no controls, AI, tasks or other game mechanics (those belong to later DEV packages).
  */
 UCLASS()
 class OFFWORLDMINING_API AOSRMSRobotPlaceholder : public AActor
@@ -20,11 +20,11 @@ class OFFWORLDMINING_API AOSRMSRobotPlaceholder : public AActor
 public:
 	AOSRMSRobotPlaceholder();
 
-	/** Rol van deze placeholder ("Digger" of "Builder"), voor controle in Outliner/Details en Output Log. */
+	/** Role of this placeholder ("Digger" or "Builder"), for checking in the Outliner/Details and the Output Log. */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "OSRMS|DEV-03")
 	FName RobotRole;
 
-	/** Kubusmesh (/Engine/BasicShapes/Cube, 1 x 1 x 1 m bij schaal 1). */
+	/** Cube mesh (/Engine/BasicShapes/Cube, 1 x 1 x 1 m at scale 1). */
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "OSRMS|DEV-03")
 	TObjectPtr<UStaticMeshComponent> Body;
 };

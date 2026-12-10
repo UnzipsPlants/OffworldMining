@@ -1,5 +1,6 @@
 // Copyright Epic Games, Inc. All Rights Reserved.
 
+using System.IO;
 using UnrealBuildTool;
 
 public class OffworldMining : ModuleRules
@@ -15,6 +16,13 @@ public class OffworldMining : ModuleRules
         if (Target.bBuildEditor)
         {
             PrivateDependencyModuleNames.Add("UnrealEd");
+        }
+
+        // Make every feature subfolder searchable, so headers can be included by file name only.
+        PrivateIncludePaths.Add(ModuleDirectory);
+        foreach (string Directory in System.IO.Directory.GetDirectories(ModuleDirectory, "*", SearchOption.AllDirectories))
+        {
+            PrivateIncludePaths.Add(Directory);
         }
     }
 }

@@ -37,9 +37,9 @@ private:
 	bool MoveTowards(const FVector& Goal, double Dt);
 	void FinishDig(AOSRMSDigManager* Mgr);
 
-	static constexpr double MoveSpeedMetersPerSecond = 2.0; // tijdelijk
-	static constexpr double DigSecondsPerBlock = 30.0;      // rekenwaarde §4.6
-	static constexpr int32 CapacityE = 200;                 // rekenwaarde §4.6
+	static constexpr double MoveSpeedMetersPerSecond = 2.0; // temporary
+	static constexpr double DigSecondsPerBlock = 30.0;      // calculation value, section 4.6
+	static constexpr int32 CapacityE = 200;                 // calculation value, section 4.6
 
 	UPROPERTY(VisibleAnywhere)
 	TObjectPtr<UStaticMeshComponent> Body;
@@ -50,5 +50,5 @@ private:
 	FOSRMSBlockCoord Target;
 	FVector StandMeters = FVector::ZeroVector;
 	double DigProgress = 0.0;
-	int32 Load[5] = { 0, 0, 0, 0, 0 };
+	int32 Load[OSRMSVoxelConstants::ResourceCount] = {};
 };

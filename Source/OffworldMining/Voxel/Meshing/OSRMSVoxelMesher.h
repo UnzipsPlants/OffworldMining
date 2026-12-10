@@ -15,6 +15,6 @@ struct FOSRMSMeshData
 
 namespace OSRMSVoxelMesher
 {
-	// Bouwt een glad oppervlak voor het gebied [Min, Min + Size), in lokale centimeters.
+	// Builds a smooth surface for the area [Min, Min + Size), in local centimeters.
 	FOSRMSMeshData BuildSurface(const FOSRMSVoxelWorld& World, const FOSRMSBlockCoord& Min, const FIntVector& Size);
 }

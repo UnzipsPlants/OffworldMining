@@ -12,6 +12,8 @@ namespace OSRMSVoxelConstants
 	constexpr int32 BlocksPerChunk = ChunkSize * ChunkSize * ChunkSize;
 	constexpr int32 WordsPerChunk = BlocksPerChunk / 32;
 	constexpr int32 ShapeTableSize = 129;
+	// Number of resource categories in a block composition (see EOSRMSResource).
+	constexpr int32 ResourceCount = 9;
 }
 
 struct FOSRMSBlockCoord
@@ -70,7 +72,7 @@ FORCEINLINE uint32 GetTypeHash(const FOSRMSChunkCoord& C)
 	return HashCombine(HashCombine(::GetTypeHash(C.X), ::GetTypeHash(C.Y)), ::GetTypeHash(C.Z));
 }
 
-// De asteroïde ligt zo in de wereld dat de bovenste punt (blok Z = 5000) op wereldhoogte 0 ligt.
+// The asteroid is placed in the world so that its top point (block Z = 5000) lies at world height 0.
 FORCEINLINE FVector OSRMSAsteroidCentreWorldCm()
 {
 	return FVector(0.0, 0.0, -500000.0);
@@ -95,17 +97,62 @@ enum class EOSRMSChunkClass : uint8
 	Mixed
 };
 
+// Order of the resources in loads and stock arrays. The first five keep their original positions.
+enum class EOSRMSResource : uint8
+{
+	Rock = 0,
+	IronOre = 1,
+	Carbon = 2,
+	CopperOre = 3,
+	Uranium = 4,
+	SilicateRock = 5,
+	NickelMaterial = 6,
+	TitaniumMinerals = 7,
+	HydratedMinerals = 8
+};
+
+FORCEINLINE const TCHAR* OSRMSGetResourceName(int32 Index)
+{
+	static const TCHAR* const Names[OSRMSVoxelConstants::ResourceCount] =
+	{
+		TEXT("Rock"), TEXT("IronOre"), TEXT("Carbon"), TEXT("CopperOre"), TEXT("Uranium"),
+		TEXT("SilicateRock"), TEXT("NickelMaterial"), TEXT("TitaniumMinerals"), TEXT("HydratedMinerals")
+	};
+	return (Index >= 0 && Index < OSRMSVoxelConstants::ResourceCount) ? Names[Index] : TEXT("?");
+}
+
+// Composition of one block in percentages (1% = 1 E). The values always add up to 100.
+// Rock and SilicateRock are both gesteente: SilicateRock is a part of the rock, never counted twice.
+// The default values are the composition outside veins.
 struct FOSRMSBlockComposition
 {
-	uint8 Rock = 90;
+	uint8 Rock = 50;
+	uint8 SilicateRock = 35;
 	uint8 IronOre = 5;
 	uint8 Carbon = 3;
 	uint8 CopperOre = 2;
+	uint8 NickelMaterial = 2;
+	uint8 TitaniumMinerals = 1;
+	uint8 HydratedMinerals = 2;
 	uint8 Uranium = 0;
 
 	int32 Sum() const
 	{
-		return int32(Rock) + IronOre + Carbon + CopperOre + Uranium;
+		return int32(Rock) + SilicateRock + IronOre + Carbon + CopperOre + NickelMaterial + TitaniumMinerals + HydratedMinerals + Uranium;
+	}
+
+	// Writes the amounts in EOSRMSResource order.
+	void GetAmounts(int32(&Out)[OSRMSVoxelConstants::ResourceCount]) const
+	{
+		Out[int32(EOSRMSResource::Rock)] = Rock;
+		Out[int32(EOSRMSResource::IronOre)] = IronOre;
+		Out[int32(EOSRMSResource::Carbon)] = Carbon;
+		Out[int32(EOSRMSResource::CopperOre)] = CopperOre;
+		Out[int32(EOSRMSResource::Uranium)] = Uranium;
+		Out[int32(EOSRMSResource::SilicateRock)] = SilicateRock;
+		Out[int32(EOSRMSResource::NickelMaterial)] = NickelMaterial;
+		Out[int32(EOSRMSResource::TitaniumMinerals)] = TitaniumMinerals;
+		Out[int32(EOSRMSResource::HydratedMinerals)] = HydratedMinerals;
 	}
 };
 
@@ -119,7 +166,7 @@ struct FOSRMSChunkEdits
 class FOSRMSVoxelWorld
 {
 public:
-	// InShapeAmplitude 0 geeft een perfecte bol. Hoger geeft een onregelmatige vorm (maximaal 0,4).
+	// InShapeAmplitude 0 gives a perfect sphere. Higher gives an irregular shape (maximum 0.4).
 	explicit FOSRMSVoxelWorld(double InRadiusMeters = 5000.0, int32 InSeed = 1, double InShapeAmplitude = 0.0);
 
 	static FOSRMSBlockCoord WorldMetersToBlock(const FVector& Meters);
@@ -131,11 +178,11 @@ public:
 
 	EOSRMSChunkClass ClassifyChunk(const FOSRMSChunkCoord& Chunk) const;
 
-	// Straal van het oppervlak in meters in de richting van Direction (hoeft niet genormaliseerd te zijn).
+	// Radius of the surface in meters in the direction of Direction (does not need to be normalised).
 	double GetSurfaceRadius(const FVector& Direction) const;
 	double GetMinSurfaceRadius() const { return RadiusMin; }
 	double GetMaxSurfaceRadius() const { return RadiusMax; }
-	// Veldwaarde voor het gladde oppervlak: 0,5 ligt op het oppervlak, hoger is rots, lager is lucht.
+	// Field value for the smooth surface: 0.5 lies on the surface, higher is rock, lower is air.
 	double GetSurfaceField(const FOSRMSBlockCoord& Coord) const;
 	double GetBaseRadius() const { return RadiusMeters; }
 

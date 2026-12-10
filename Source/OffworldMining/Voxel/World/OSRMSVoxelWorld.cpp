@@ -17,21 +17,80 @@ namespace
 			| (uint32(C.Z & ChunkMask) << (2 * ChunkShift));
 	}
 
-	// Tijdelijke aderwaarden (rekenscenario §4.2, geen besluit over wereldgeneratie).
-	constexpr int32 CellShift = 6;
-	constexpr double CellSizeMeters = 64.0;
-	constexpr double ChanceNoVein = 0.40;
-	constexpr double ChanceIronEnd = 0.62;
-	constexpr double ChanceCarbonEnd = 0.80;
-	constexpr double ChanceCopperEnd = 0.98;
+	// Temporary vein values (calculation scenario 4.2, not a world generation decision).
+	// Vein count: every cell offers VeinsPerCell candidate veins. Bigger cells and fewer candidates give fewer veins.
+	// CellShift is a power of two exponent: 6 = 64 m cells, 7 = 128 m cells.
+	constexpr int32 CellShift = 7;
+	constexpr double CellSizeMeters = double(1 << CellShift);
+	constexpr int32 VeinsPerCell = 36;
 
-	enum class EVeinType : uint8 { None, Iron, Carbon, Copper, Uranium };
+	// Chance that a candidate vein does not exist.
+	constexpr double ChanceNoVein = 0.30;
+
+	// Cumulative shares of the vein types among the veins that exist.
+	// Iron 30%, carbon 20%, copper 20%, hydrated 12%, nickel 8%, titanium 6%, uranium 4%.
+	constexpr double TypeIronEnd = 0.30;
+	constexpr double TypeCarbonEnd = 0.50;
+	constexpr double TypeCopperEnd = 0.70;
+	constexpr double TypeHydratedEnd = 0.82;
+	constexpr double TypeNickelEnd = 0.90;
+	constexpr double TypeTitaniumEnd = 0.96;
+
+	// Scar veins: slightly bent, elongated ellipsoids. All values are half sizes in meters.
+	// Each value = base + range * random value between 0 and 1.
+	constexpr double VeinHalfLengthBase = 14.0;
+	constexpr double VeinHalfLengthRange = 90.0;
+	constexpr double VeinHalfWidthBase = 3.0;
+	constexpr double VeinHalfWidthRange = 2.0;
+	constexpr double VeinHalfThicknessBase = 1.5;
+	constexpr double VeinHalfThicknessRange = 1.0;
+	// Largest bend of the centre line at both tips, as a fraction of the half length.
+	constexpr double VeinBendFraction = 0.12;
+
+	// Orientation: this share of the scar veins runs roughly along the surface (perpendicular to the radius),
+	// tilted by at most VeinTangentTiltDegrees. The rest has a fully random direction.
+	constexpr double ChanceTangentialVein = 0.70;
+	constexpr double VeinTangentTiltDegrees = 25.0;
+
+	// Chance that a (non-uranium) vein is a small round vein instead of a scar.
+	constexpr double ChanceRoundVein = 0.10;
+	constexpr double RoundVeinRadiusBase = 3.0;
+	constexpr double RoundVeinRadiusRange = 4.0;
+
+	// Uranium veins always stay small and round.
+	constexpr double UraniumRadiusBase = 2.0;
+	constexpr double UraniumRadiusRange = 1.0;
+
+	// Largest distance from a vein centre to any point of that vein. Used to find all cells that can matter.
+	constexpr double VeinMaxHalfLength = VeinHalfLengthBase + VeinHalfLengthRange;
+	constexpr double VeinMaxBend = VeinMaxHalfLength * VeinBendFraction;
+	constexpr double VeinMaxHalfCross =
+		((VeinHalfWidthBase + VeinHalfWidthRange) > (VeinHalfThicknessBase + VeinHalfThicknessRange))
+		? (VeinHalfWidthBase + VeinHalfWidthRange)
+		: (VeinHalfThicknessBase + VeinHalfThicknessRange);
+	constexpr double VeinMaxReach = VeinMaxHalfLength + VeinMaxBend + VeinMaxHalfCross;
+
+	// Veins are cached per region of 2^VeinRegionShift meters, so composition lookups stay cheap.
+	constexpr int32 VeinRegionShift = 6;
+	constexpr double VeinRegionSize = double(1 << VeinRegionShift);
+	constexpr int32 VeinCacheSize = 64;
+
+	enum class EVeinType : uint8 { None, Iron, Carbon, Copper, Hydrated, Nickel, Titanium, Uranium };
 
 	struct FVein
 	{
 		EVeinType Type = EVeinType::None;
 		FVector Centre = FVector::ZeroVector;
-		double Radius = 0.0;
+		FVector Axis = FVector(1.0, 0.0, 0.0);
+		FVector Side = FVector(0.0, 1.0, 0.0);
+		FVector Normal = FVector(0.0, 0.0, 1.0);
+		FVector BendDir = FVector(0.0, 1.0, 0.0);
+		double Bend = 0.0;
+		double HalfLength = 1.0;
+		double HalfWidth = 1.0;
+		double HalfThickness = 1.0;
+		// Squared distance from the centre beyond which no point of this vein can lie.
+		double BoundSq = 0.0;
 	};
 
 	FORCEINLINE uint32 HashU32(uint32 H)
@@ -58,30 +117,185 @@ namespace
 		return double(H) / 4294967296.0;
 	}
 
-	bool GetVein(int32 Seed, int32 Cx, int32 Cy, int32 Cz, FVein& Out)
+	void MakeSphere(FVein& Out, double Radius)
 	{
-		const double Roll = Unit(HashCell(Cx, Cy, Cz, Seed, 1));
+		Out.HalfLength = Radius;
+		Out.HalfWidth = Radius;
+		Out.HalfThickness = Radius;
+		Out.Bend = 0.0;
+		Out.BoundSq = Radius * Radius;
+	}
+
+	// Creates one candidate vein of a cell. Returns false when the candidate does not exist.
+	bool MakeVein(int32 Seed, int32 Cx, int32 Cy, int32 Cz, int32 Slot, FVein& Out)
+	{
+		// One hash per candidate; every other random value is derived from it.
+		const uint32 H0 = HashCell(Cx, Cy, Cz, Seed, 100u + uint32(Slot));
+		const double Roll = Unit(H0);
 		if (Roll < ChanceNoVein)
 		{
 			return false;
 		}
+		auto Rand = [H0](uint32 K) { return Unit(HashU32(H0 + K * 0x9E3779B9U)); };
 
-		if (Roll < ChanceIronEnd) { Out.Type = EVeinType::Iron; }
-		else if (Roll < ChanceCarbonEnd) { Out.Type = EVeinType::Carbon; }
-		else if (Roll < ChanceCopperEnd) { Out.Type = EVeinType::Copper; }
+		const double TypeRoll = (Roll - ChanceNoVein) / (1.0 - ChanceNoVein);
+		if (TypeRoll < TypeIronEnd) { Out.Type = EVeinType::Iron; }
+		else if (TypeRoll < TypeCarbonEnd) { Out.Type = EVeinType::Carbon; }
+		else if (TypeRoll < TypeCopperEnd) { Out.Type = EVeinType::Copper; }
+		else if (TypeRoll < TypeHydratedEnd) { Out.Type = EVeinType::Hydrated; }
+		else if (TypeRoll < TypeNickelEnd) { Out.Type = EVeinType::Nickel; }
+		else if (TypeRoll < TypeTitaniumEnd) { Out.Type = EVeinType::Titanium; }
 		else { Out.Type = EVeinType::Uranium; }
 
 		Out.Centre = FVector(
-			(double(Cx) + Unit(HashCell(Cx, Cy, Cz, Seed, 2))) * CellSizeMeters,
-			(double(Cy) + Unit(HashCell(Cx, Cy, Cz, Seed, 3))) * CellSizeMeters,
-			(double(Cz) + Unit(HashCell(Cx, Cy, Cz, Seed, 4))) * CellSizeMeters);
+			(double(Cx) + Rand(1)) * CellSizeMeters,
+			(double(Cy) + Rand(2)) * CellSizeMeters,
+			(double(Cz) + Rand(3)) * CellSizeMeters);
 
-		const double RadiusRoll = Unit(HashCell(Cx, Cy, Cz, Seed, 5));
-		Out.Radius = (Out.Type == EVeinType::Uranium) ? (2.0 + 1.0 * RadiusRoll) : (6.0 + 8.0 * RadiusRoll);
+		if (Out.Type == EVeinType::Uranium)
+		{
+			MakeSphere(Out, UraniumRadiusBase + UraniumRadiusRange * Rand(4));
+			return true;
+		}
+
+		if (Rand(5) < ChanceRoundVein)
+		{
+			MakeSphere(Out, RoundVeinRadiusBase + RoundVeinRadiusRange * Rand(6));
+			return true;
+		}
+
+		Out.HalfLength = VeinHalfLengthBase + VeinHalfLengthRange * Rand(7);
+		Out.HalfWidth = VeinHalfWidthBase + VeinHalfWidthRange * Rand(8);
+		Out.HalfThickness = VeinHalfThicknessBase + VeinHalfThicknessRange * Rand(9);
+
+		// Direction of the long axis. Most veins run roughly along the surface, so they show up as long scars there.
+		const FVector Radial = Out.Centre.GetSafeNormal();
+		const bool bTangential = !Radial.IsNearlyZero() && Rand(16) < ChanceTangentialVein;
+		if (bTangential)
+		{
+			const FVector UpHelper = (FMath::Abs(Radial.Z) < 0.9) ? FVector(0.0, 0.0, 1.0) : FVector(1.0, 0.0, 0.0);
+			const FVector E1 = FVector::CrossProduct(UpHelper, Radial).GetSafeNormal();
+			const FVector E2 = FVector::CrossProduct(Radial, E1);
+			const double InPlane = Rand(11) * 2.0 * UE_DOUBLE_PI;
+			const FVector Tangent = E1 * FMath::Cos(InPlane) + E2 * FMath::Sin(InPlane);
+			const double Tilt = (Rand(15) * 2.0 - 1.0) * FMath::DegreesToRadians(VeinTangentTiltDegrees);
+			Out.Axis = (Tangent * FMath::Cos(Tilt) + Radial * FMath::Sin(Tilt)).GetSafeNormal();
+		}
+		else
+		{
+			const double Z = Rand(10) * 2.0 - 1.0;
+			const double Phi = Rand(11) * 2.0 * UE_DOUBLE_PI;
+			const double Rxy = FMath::Sqrt(FMath::Max(0.0, 1.0 - Z * Z));
+			Out.Axis = FVector(Rxy * FMath::Cos(Phi), Rxy * FMath::Sin(Phi), Z);
+		}
+
+		// Two directions perpendicular to the axis, rotated by a random angle around it.
+		const FVector Helper = (FMath::Abs(Out.Axis.Z) < 0.9) ? FVector(0.0, 0.0, 1.0) : FVector(1.0, 0.0, 0.0);
+		const FVector SideBase = FVector::CrossProduct(Helper, Out.Axis).GetSafeNormal();
+		const FVector NormalBase = FVector::CrossProduct(Out.Axis, SideBase);
+		const double Psi = Rand(12) * 2.0 * UE_DOUBLE_PI;
+		Out.Side = SideBase * FMath::Cos(Psi) + NormalBase * FMath::Sin(Psi);
+		Out.Normal = FVector::CrossProduct(Out.Axis, Out.Side);
+
+		// Slight bend: the centre line curves sideways towards both tips.
+		const double Beta = Rand(13) * 2.0 * UE_DOUBLE_PI;
+		Out.BendDir = Out.Side * FMath::Cos(Beta) + Out.Normal * FMath::Sin(Beta);
+		Out.Bend = Out.HalfLength * VeinBendFraction * Rand(14);
+
+		const double Cross = FMath::Max(Out.HalfWidth, Out.HalfThickness);
+		Out.BoundSq = Out.HalfLength * Out.HalfLength + (Out.Bend + Cross) * (Out.Bend + Cross);
 		return true;
 	}
 
-	// Gladde 3D-ruis met waarden tussen -1 en 1.
+	// Normalised distance to the vein: 0 at the centre line, 1 at the edge, larger outside.
+	double VeinDistance(const FVein& Vein, const FVector& P)
+	{
+		const FVector D = P - Vein.Centre;
+		const double U = FVector::DotProduct(D, Vein.Axis) / Vein.HalfLength;
+		if (FMath::Abs(U) > 1.0)
+		{
+			return 2.0;
+		}
+		const FVector Relative = D - Vein.BendDir * (Vein.Bend * U * U);
+		const double W = FVector::DotProduct(Relative, Vein.Side) / Vein.HalfWidth;
+		const double T = FVector::DotProduct(Relative, Vein.Normal) / Vein.HalfThickness;
+		return FMath::Sqrt(U * U + W * W + T * T);
+	}
+
+	double DistSqToBox(const FVector& P, const FVector& BoxMin, const FVector& BoxMax)
+	{
+		const double Dx = FMath::Max3(BoxMin.X - P.X, 0.0, P.X - BoxMax.X);
+		const double Dy = FMath::Max3(BoxMin.Y - P.Y, 0.0, P.Y - BoxMax.Y);
+		const double Dz = FMath::Max3(BoxMin.Z - P.Z, 0.0, P.Z - BoxMax.Z);
+		return Dx * Dx + Dy * Dy + Dz * Dz;
+	}
+
+	struct FVeinCacheEntry
+	{
+		bool bValid = false;
+		int32 Seed = 0;
+		int32 Qx = 0;
+		int32 Qy = 0;
+		int32 Qz = 0;
+		TArray<FVein> Veins;
+	};
+
+	// Every thread keeps its own cache, so meshing on other threads stays safe.
+	thread_local FVeinCacheEntry GVeinCache[VeinCacheSize];
+
+	// Returns all veins that can reach the region (Qx, Qy, Qz) of VeinRegionSize meters.
+	const TArray<FVein>& GetRegionVeins(int32 Seed, int32 Qx, int32 Qy, int32 Qz)
+	{
+		const uint32 Slot = HashCombine(HashCombine(HashCombine(::GetTypeHash(Seed), ::GetTypeHash(Qx)), ::GetTypeHash(Qy)), ::GetTypeHash(Qz)) & uint32(VeinCacheSize - 1);
+		FVeinCacheEntry& Entry = GVeinCache[Slot];
+		if (Entry.bValid && Entry.Seed == Seed && Entry.Qx == Qx && Entry.Qy == Qy && Entry.Qz == Qz)
+		{
+			return Entry.Veins;
+		}
+
+		Entry.bValid = true;
+		Entry.Seed = Seed;
+		Entry.Qx = Qx;
+		Entry.Qy = Qy;
+		Entry.Qz = Qz;
+		Entry.Veins.Reset();
+
+		const FVector RegionMin(double(Qx) * VeinRegionSize, double(Qy) * VeinRegionSize, double(Qz) * VeinRegionSize);
+		const FVector RegionMax = RegionMin + FVector(VeinRegionSize);
+
+		const int32 LoX = FMath::FloorToInt32((RegionMin.X - VeinMaxReach) / CellSizeMeters);
+		const int32 LoY = FMath::FloorToInt32((RegionMin.Y - VeinMaxReach) / CellSizeMeters);
+		const int32 LoZ = FMath::FloorToInt32((RegionMin.Z - VeinMaxReach) / CellSizeMeters);
+		const int32 HiX = FMath::FloorToInt32((RegionMax.X + VeinMaxReach) / CellSizeMeters);
+		const int32 HiY = FMath::FloorToInt32((RegionMax.Y + VeinMaxReach) / CellSizeMeters);
+		const int32 HiZ = FMath::FloorToInt32((RegionMax.Z + VeinMaxReach) / CellSizeMeters);
+
+		for (int32 Cx = LoX; Cx <= HiX; ++Cx)
+		{
+			for (int32 Cy = LoY; Cy <= HiY; ++Cy)
+			{
+				for (int32 Cz = LoZ; Cz <= HiZ; ++Cz)
+				{
+					for (int32 VeinSlot = 0; VeinSlot < VeinsPerCell; ++VeinSlot)
+					{
+						FVein Vein;
+						if (!MakeVein(Seed, Cx, Cy, Cz, VeinSlot, Vein))
+						{
+							continue;
+						}
+						if (DistSqToBox(Vein.Centre, RegionMin, RegionMax) > Vein.BoundSq)
+						{
+							continue;
+						}
+						Entry.Veins.Add(Vein);
+					}
+				}
+			}
+		}
+		return Entry.Veins;
+	}
+
+	// Smooth 3D value noise with results between -1 and 1.
 	double ValueNoise3(double X, double Y, double Z, int32 Seed)
 	{
 		const int32 Ix = FMath::FloorToInt32(X);
@@ -110,7 +324,7 @@ namespace
 		return FMath::Lerp(Y0, Y1, Sz);
 	}
 
-	// Drie lagen ruis op een eenheidsrichting: grote vorm, middelgrote bulten, kleinere bulten.
+	// Three noise layers on a unit direction: large shape, medium bumps, small bumps.
 	double Fbm(const FVector& D, int32 Seed)
 	{
 		const double Freqs[3] = { 1.3, 2.6, 5.2 };
@@ -149,7 +363,7 @@ void FOSRMSVoxelWorld::BuildShapeTable()
 	Dirs.SetNumUninitialized(Total);
 	Radii.SetNumUninitialized(Total);
 
-	// De bovenkant (+Z) blijft op de basisstraal.
+	// The top (+Z) stays at the base radius.
 	const double Reference = Fbm(FVector(0.0, 0.0, 1.0), Seed);
 	double Lowest = 1.0e30;
 	double Highest = 0.0;
@@ -323,53 +537,79 @@ EOSRMSBlockState FOSRMSVoxelWorld::GetBlockState(const FOSRMSBlockCoord& Coord) 
 FOSRMSBlockComposition FOSRMSVoxelWorld::GetComposition(const FOSRMSBlockCoord& Coord) const
 {
 	const FVector P(double(Coord.X) + 0.5, double(Coord.Y) + 0.5, double(Coord.Z) + 0.5);
-	const int32 Cx = Coord.X >> CellShift;
-	const int32 Cy = Coord.Y >> CellShift;
-	const int32 Cz = Coord.Z >> CellShift;
+	const TArray<FVein>& Veins = GetRegionVeins(
+		Seed,
+		Coord.X >> VeinRegionShift,
+		Coord.Y >> VeinRegionShift,
+		Coord.Z >> VeinRegionShift);
 
+	// Find the vein this block lies deepest in, relative to the size of that vein.
 	double BestT = 2.0;
 	EVeinType BestType = EVeinType::None;
-	for (int32 Dx = -1; Dx <= 1; ++Dx)
+	for (const FVein& Vein : Veins)
 	{
-		for (int32 Dy = -1; Dy <= 1; ++Dy)
+		if (FVector::DistSquared(Vein.Centre, P) > Vein.BoundSq)
 		{
-			for (int32 Dz = -1; Dz <= 1; ++Dz)
-			{
-				FVein Vein;
-				if (!GetVein(Seed, Cx + Dx, Cy + Dy, Cz + Dz, Vein))
-				{
-					continue;
-				}
-				const double T = FVector::Dist(P, Vein.Centre) / Vein.Radius;
-				if (T < BestT)
-				{
-					BestT = T;
-					BestType = Vein.Type;
-				}
-			}
+			continue;
+		}
+		const double T = VeinDistance(Vein, P);
+		if (T < BestT)
+		{
+			BestT = T;
+			BestType = Vein.Type;
 		}
 	}
 
+	// Outside veins a block keeps the default composition of FOSRMSBlockComposition.
 	FOSRMSBlockComposition C;
 	if (BestT > 1.0)
 	{
 		return C;
 	}
 
+	auto Set = [&C](int32 Rock, int32 Silicate, int32 Iron, int32 Carbon, int32 Copper, int32 Nickel, int32 Titanium, int32 Hydrated, int32 Uranium)
+		{
+			C.Rock = uint8(Rock);
+			C.SilicateRock = uint8(Silicate);
+			C.IronOre = uint8(Iron);
+			C.Carbon = uint8(Carbon);
+			C.CopperOre = uint8(Copper);
+			C.NickelMaterial = uint8(Nickel);
+			C.TitaniumMinerals = uint8(Titanium);
+			C.HydratedMinerals = uint8(Hydrated);
+			C.Uranium = uint8(Uranium);
+		};
+
+	// Inside a vein the rock is split about 60/40 over Rock and SilicateRock; every row adds up to 100.
 	const bool bCore = BestT <= 0.5;
 	switch (BestType)
 	{
 	case EVeinType::Iron:
-		C.Rock = bCore ? 40 : 60; C.IronOre = bCore ? 60 : 35; C.Carbon = bCore ? 0 : 5; C.CopperOre = 0; C.Uranium = 0;
+		if (bCore) { Set(24, 16, 60, 0, 0, 0, 0, 0, 0); }
+		else { Set(35, 25, 35, 5, 0, 0, 0, 0, 0); }
 		break;
 	case EVeinType::Carbon:
-		C.Rock = bCore ? 40 : 60; C.IronOre = 0; C.Carbon = bCore ? 60 : 40; C.CopperOre = 0; C.Uranium = 0;
+		if (bCore) { Set(24, 16, 0, 60, 0, 0, 0, 0, 0); }
+		else { Set(35, 25, 0, 40, 0, 0, 0, 0, 0); }
 		break;
 	case EVeinType::Copper:
-		C.Rock = bCore ? 40 : 65; C.IronOre = 0; C.Carbon = 0; C.CopperOre = bCore ? 60 : 35; C.Uranium = 0;
+		if (bCore) { Set(24, 16, 0, 0, 60, 0, 0, 0, 0); }
+		else { Set(39, 26, 0, 0, 35, 0, 0, 0, 0); }
+		break;
+	case EVeinType::Nickel:
+		if (bCore) { Set(24, 16, 10, 0, 0, 50, 0, 0, 0); }
+		else { Set(36, 24, 10, 0, 0, 30, 0, 0, 0); }
+		break;
+	case EVeinType::Titanium:
+		if (bCore) { Set(30, 20, 0, 0, 0, 0, 50, 0, 0); }
+		else { Set(42, 28, 0, 0, 0, 0, 30, 0, 0); }
+		break;
+	case EVeinType::Hydrated:
+		if (bCore) { Set(30, 20, 0, 0, 0, 0, 0, 50, 0); }
+		else { Set(42, 28, 0, 0, 0, 0, 0, 30, 0); }
 		break;
 	case EVeinType::Uranium:
-		C.Rock = 95; C.IronOre = 0; C.Carbon = 0; C.CopperOre = 0; C.Uranium = 5;
+		Set(57, 38, 0, 0, 0, 0, 0, 0, 5);
 		break;
 	default:
 		break;
@@ -431,6 +671,7 @@ EOSRMSChunkClass FOSRMSVoxelWorld::ClassifyChunk(const FOSRMSChunkCoord& Chunk) 
 	const FVector Centre(double(Min.X) + Half, double(Min.Y) + Half, double(Min.Z) + Half);
 	const double Dc = Centre.Size();
 	const double HalfDiag = Half * 1.7320508075688772;
+	// The smooth surface reaches a few blocks beyond the chunk, so keep a safety margin.
 	const double Margin = 4.0;
 
 	double RLow = RadiusMeters;
@@ -511,10 +752,10 @@ bool FOSRMSVoxelWorld::SaveEdits(const FString& FilePath, FString& OutMessage) c
 	IFileManager::Get().MakeDirectory(*FPaths::GetPath(FilePath), true);
 	if (!FFileHelper::SaveArrayToFile(Writer, *FilePath))
 	{
-		OutMessage = TEXT("Het bestand kon niet worden geschreven.");
+		OutMessage = TEXT("The file could not be written.");
 		return false;
 	}
-	OutMessage = FString::Printf(TEXT("%d chunks opgeslagen, %d blokken weggehaald, %lld bytes"),
+	OutMessage = FString::Printf(TEXT("%d chunks saved, %d blocks removed, %lld bytes"),
 		ChunkCount, TotalRemoved, int64(Writer.Num()));
 	return true;
 }
@@ -524,7 +765,7 @@ bool FOSRMSVoxelWorld::LoadEdits(const FString& FilePath, FString& OutMessage)
 	TArray<uint8> Data;
 	if (!FFileHelper::LoadFileToArray(Data, *FilePath))
 	{
-		OutMessage = TEXT("Bestand niet gevonden of niet leesbaar.");
+		OutMessage = TEXT("File not found or not readable.");
 		return false;
 	}
 
@@ -539,22 +780,22 @@ bool FOSRMSVoxelWorld::LoadEdits(const FString& FilePath, FString& OutMessage)
 
 	if (Reader.IsError() || Magic != EditFileMagic)
 	{
-		OutMessage = TEXT("Dit is geen geldig bestand.");
+		OutMessage = TEXT("This is not a valid edit file.");
 		return false;
 	}
 	if (Version != EditFileVersion)
 	{
-		OutMessage = TEXT("Onbekende bestandsversie.");
+		OutMessage = TEXT("Unknown file version.");
 		return false;
 	}
 	if (!FMath::IsNearlyEqual(Base, RadiusMeters, 1.0e-6) || SeedValue != Seed || !FMath::IsNearlyEqual(Amplitude, ShapeAmplitude, 1.0e-9))
 	{
-		OutMessage = TEXT("Het bestand hoort bij een andere wereld (straal, seed of vorm).");
+		OutMessage = TEXT("The file belongs to a different world (radius, seed or shape).");
 		return false;
 	}
 	if (ChunkCount < 0 || ChunkCount > 50000000)
 	{
-		OutMessage = TEXT("Het bestand is beschadigd (aantal chunks).");
+		OutMessage = TEXT("The file is corrupt (chunk count).");
 		return false;
 	}
 
@@ -570,7 +811,7 @@ bool FOSRMSVoxelWorld::LoadEdits(const FString& FilePath, FString& OutMessage)
 		Reader << X << Y << Z << bAll;
 		if (Reader.IsError())
 		{
-			OutMessage = TEXT("Het bestand is afgekapt of beschadigd.");
+			OutMessage = TEXT("The file is truncated or corrupt.");
 			return false;
 		}
 
@@ -585,7 +826,7 @@ bool FOSRMSVoxelWorld::LoadEdits(const FString& FilePath, FString& OutMessage)
 			Reader << Edits.Bits;
 			if (Reader.IsError() || Edits.Bits.Num() != WordsPerChunk)
 			{
-				OutMessage = TEXT("Het bestand is afgekapt of beschadigd.");
+				OutMessage = TEXT("The file is truncated or corrupt.");
 				return false;
 			}
 			int32 Count = 0;
@@ -602,17 +843,19 @@ bool FOSRMSVoxelWorld::LoadEdits(const FString& FilePath, FString& OutMessage)
 	EditChunks = MoveTemp(Loaded);
 	TotalRemoved = Total;
 	++EditVersion;
-	OutMessage = FString::Printf(TEXT("%d chunks geladen, %d blokken weggehaald"), ChunkCount, TotalRemoved);
+	OutMessage = FString::Printf(TEXT("%d chunks loaded, %d blocks removed"), ChunkCount, TotalRemoved);
 	return true;
 }
 
 double FOSRMSVoxelWorld::GetSurfaceField(const FOSRMSBlockCoord& Coord) const
 {
+	// Removed blocks are air.
 	if (IsRemoved(Coord))
 	{
 		return 0.0;
 	}
 
+	// Distance below the analytic surface, mapped to a field where 0.5 lies exactly on the surface.
 	const double Cx = double(Coord.X) + 0.5;
 	const double Cy = double(Coord.Y) + 0.5;
 	const double Cz = double(Coord.Z) + 0.5;

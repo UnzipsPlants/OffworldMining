@@ -113,6 +113,7 @@ void AOSRMSVoxelStreamer::Scan(const FOSRMSChunkCoord& CameraChunk)
 	const FOSRMSVoxelWorld& Voxel = OSRMSGetDebugVoxelWorld();
 	LastScanVersion = Voxel.GetEditVersion();
 
+	// Unload chunks that are too far from the camera.
 	TArray<FOSRMSChunkCoord> ToUnload;
 	for (const TPair<FOSRMSChunkCoord, TWeakObjectPtr<AOSRMSVoxelDebugChunk>>& Pair : Loaded)
 	{
@@ -131,6 +132,7 @@ void AOSRMSVoxelStreamer::Scan(const FOSRMSChunkCoord& CameraChunk)
 		++TotalUnloaded;
 	}
 
+	// Forget the "no faces" chunks that are too far away.
 	TArray<FOSRMSChunkCoord> NoFacesFar;
 	for (const TPair<FOSRMSChunkCoord, int32>& Pair : NoFaces)
 	{
@@ -144,6 +146,7 @@ void AOSRMSVoxelStreamer::Scan(const FOSRMSChunkCoord& CameraChunk)
 		NoFaces.Remove(Key);
 	}
 
+	// Collect the chunks around the camera that still need to be built.
 	Pending.Reset();
 	for (int32 Dx = -RadiusChunks; Dx <= RadiusChunks; ++Dx)
 	{
@@ -172,7 +175,7 @@ void AOSRMSVoxelStreamer::Scan(const FOSRMSChunkCoord& CameraChunk)
 		}
 	}
 
-	// Verste eerst, zodat Pop() steeds de dichtstbijzijnde chunk geeft.
+	// Farthest first, so Pop() always returns the nearest chunk.
 	Pending.Sort([&CameraChunk](const FOSRMSChunkCoord& A, const FOSRMSChunkCoord& B)
 		{
 			return DistanceSquared(A, CameraChunk) > DistanceSquared(B, CameraChunk);
@@ -267,6 +270,6 @@ void AOSRMSVoxelStreamer::LogStats() const
 
 	const FOSRMSVoxelWorld& Voxel = OSRMSGetDebugVoxelWorld();
 	UE_LOG(LogOSRMSVoxel, Log,
-		TEXT("Stream: %d chunks geladen (%d vlakken), %d in wachtrij, %d totaal gebouwd, %d ontladen, langste bouwtijd per tick %.1f ms, wijzigingsgeheugen %llu bytes"),
+		TEXT("Stream: %d chunks loaded (%d faces), %d queued, %d built in total, %d unloaded, longest build time per tick %.1f ms, edit memory %llu bytes"),
 		Loaded.Num(), Faces, Pending.Num(), TotalBuilt, TotalUnloaded, MaxTickBuildMs, uint64(Voxel.GetEditMemoryBytes()));
 }

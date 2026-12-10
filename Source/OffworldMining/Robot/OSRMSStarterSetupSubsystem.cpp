@@ -1,4 +1,4 @@
-// DEV-03 Startertestomgeving: startopstelling van raket, HIVE en startrobots.
+// DEV-03 Starter test environment: starter setup of rocket, HIVE and starter robots.
 
 #include "OSRMSStarterSetupSubsystem.h"
 
@@ -36,7 +36,7 @@ USceneComponent* UOSRMSStarterSetupSubsystem::FindMarker(const AActor* Actor, FN
 
 AOSRMSRobotPlaceholder* UOSRMSStarterSetupSubsystem::SpawnRobotPlaceholder(UWorld& World, const FTransform& ExitTransform, FName Role, const FVector& LocalOffset) const
 {
-	// De kubusmesh heeft zijn pivot in het midden (100 uu); onderzijde op de hoogte van de marker leggen.
+	// The cube mesh has its pivot in the middle (100 uu); place its underside at the height of the marker.
 	const FVector LocalPosition = LocalOffset + FVector(0.f, 0.f, 50.f * RobotPlaceholderScale.Z);
 	const FVector WorldPosition = ExitTransform.TransformPosition(LocalPosition);
 	const FTransform SpawnTransform(ExitTransform.GetRotation(), WorldPosition, RobotPlaceholderScale);
@@ -48,11 +48,11 @@ AOSRMSRobotPlaceholder* UOSRMSStarterSetupSubsystem::SpawnRobotPlaceholder(UWorl
 	if (Robot)
 	{
 		Robot->RobotRole = Role;
-		UE_LOG(LogOSRMSStart, Log, TEXT("DEV-03: %s-placeholder geplaatst op %s (%s)."), *Role.ToString(), *WorldPosition.ToString(), *Robot->GetName());
+		UE_LOG(LogOSRMSStart, Log, TEXT("DEV-03: %s placeholder placed at %s (%s)."), *Role.ToString(), *WorldPosition.ToString(), *Robot->GetName());
 	}
 	else
 	{
-		UE_LOG(LogOSRMSStart, Error, TEXT("DEV-03: %s-placeholder kon niet worden geplaatst."), *Role.ToString());
+		UE_LOG(LogOSRMSStart, Error, TEXT("DEV-03: %s placeholder could not be placed."), *Role.ToString());
 	}
 	return Robot;
 }
@@ -67,17 +67,17 @@ void UOSRMSStarterSetupSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 		return;
 	}
 
-	UE_LOG(LogOSRMSStart, Log, TEXT("DEV-03: startopstelling voor kaart %s."), *MapPackage);
+	UE_LOG(LogOSRMSStart, Log, TEXT("DEV-03: starter setup for map %s."), *MapPackage);
 
 	UClass* RocketCls = RocketClass.TryLoadClass<AActor>();
 	UClass* HIVECls = HIVEClass.TryLoadClass<AActor>();
 	if (!RocketCls || !HIVECls)
 	{
-		UE_LOG(LogOSRMSStart, Error, TEXT("DEV-03: klasse niet geladen (RocketClass=%s, HIVEClass=%s)."), *RocketClass.ToString(), *HIVEClass.ToString());
+		UE_LOG(LogOSRMSStart, Error, TEXT("DEV-03: class not loaded (RocketClass=%s, HIVEClass=%s)."), *RocketClass.ToString(), *HIVEClass.ToString());
 		return;
 	}
 
-	// Bestaande HIVE-placeholder in de kaart opzoeken; deze wordt niet verplaatst.
+	// Find the existing HIVE placeholder in the map; it is not moved.
 	AActor* HIVE = nullptr;
 	int32 HIVECount = 0;
 	for (TActorIterator<AActor> It(&InWorld, HIVECls); It; ++It)
@@ -90,18 +90,18 @@ void UOSRMSStarterSetupSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 	}
 	if (!HIVE)
 	{
-		UE_LOG(LogOSRMSStart, Error, TEXT("DEV-03: geen actor van %s in de kaart gevonden; geen opstelling geplaatst."), *HIVECls->GetName());
+		UE_LOG(LogOSRMSStart, Error, TEXT("DEV-03: no actor of %s found in the map; no setup placed."), *HIVECls->GetName());
 		return;
 	}
 	if (HIVECount > 1)
 	{
-		UE_LOG(LogOSRMSStart, Warning, TEXT("DEV-03: %d HIVE-actors gevonden; %s wordt gebruikt."), HIVECount, *HIVE->GetName());
+		UE_LOG(LogOSRMSStart, Warning, TEXT("DEV-03: %d HIVE actors found; using %s."), HIVECount, *HIVE->GetName());
 	}
 
 	FActorSpawnParameters Params;
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 
-	// Een raket die al in de kaart staat, wordt gebruikt en niet verplaatst.
+	// A rocket that is already in the map is used and not moved.
 	AActor* Rocket = nullptr;
 	for (TActorIterator<AActor> It(&InWorld, RocketCls); It; ++It)
 	{
@@ -111,16 +111,16 @@ void UOSRMSStarterSetupSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 
 	if (Rocket)
 	{
-		UE_LOG(LogOSRMSStart, Log, TEXT("DEV-03: bestaande raket %s gebruikt (niet verplaatst)."), *Rocket->GetName());
+		UE_LOG(LogOSRMSStart, Log, TEXT("DEV-03: existing rocket %s used (not moved)."), *Rocket->GetName());
 	}
 	else
 	{
-		// Stap 1: tijdelijke raket op de oorsprong om de positie van de HIVE-marker t.o.v. de raketroot te bepalen.
+		// Step 1: temporary rocket at the origin to determine the position of the HIVE marker relative to the rocket root.
 		AActor* Probe = InWorld.SpawnActor<AActor>(RocketCls, FTransform::Identity, Params);
 		const USceneComponent* ProbeMarker = FindMarker(Probe, HIVEMarkerName);
 		if (!ProbeMarker)
 		{
-			UE_LOG(LogOSRMSStart, Error, TEXT("DEV-03: marker %s niet gevonden in %s; geen raket geplaatst."), *HIVEMarkerName.ToString(), *RocketCls->GetName());
+			UE_LOG(LogOSRMSStart, Error, TEXT("DEV-03: marker %s not found in %s; no rocket placed."), *HIVEMarkerName.ToString(), *RocketCls->GetName());
 			if (Probe)
 			{
 				Probe->Destroy();
@@ -130,44 +130,44 @@ void UOSRMSStarterSetupSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 		const FTransform MarkerRelative = ProbeMarker->GetComponentTransform().GetRelativeTransform(Probe->GetActorTransform());
 		Probe->Destroy();
 
-		// Stap 2: raket zo plaatsen dat de HIVE-marker samenvalt met de positie en rotatie van de HIVE-actor.
+		// Step 2: place the rocket so that the HIVE marker coincides with the position and rotation of the HIVE actor.
 		const FTransform HIVETransform(HIVE->GetActorQuat(), HIVE->GetActorLocation());
 		const FTransform RocketTransform = MarkerRelative.Inverse() * HIVETransform;
 		Rocket = InWorld.SpawnActor<AActor>(RocketCls, RocketTransform, Params);
 		if (!Rocket)
 		{
-			UE_LOG(LogOSRMSStart, Error, TEXT("DEV-03: raket kon niet worden geplaatst."));
+			UE_LOG(LogOSRMSStart, Error, TEXT("DEV-03: rocket could not be placed."));
 			return;
 		}
-		UE_LOG(LogOSRMSStart, Log, TEXT("DEV-03: raket %s geplaatst op %s."), *Rocket->GetName(), *Rocket->GetActorLocation().ToString());
+		UE_LOG(LogOSRMSStart, Log, TEXT("DEV-03: rocket %s placed at %s."), *Rocket->GetName(), *Rocket->GetActorLocation().ToString());
 	}
 
-	// Controle: afstand tussen HIVE-marker en HIVE-actor.
+	// Check: distance between the HIVE marker and the HIVE actor.
 	if (const USceneComponent* HIVEMarker = FindMarker(Rocket, HIVEMarkerName))
 	{
 		const double Distance = FVector::Dist(HIVEMarker->GetComponentLocation(), HIVE->GetActorLocation());
-		UE_LOG(LogOSRMSStart, Log, TEXT("DEV-03: afstand %s tot HIVE-actor: %.1f cm."), *HIVEMarkerName.ToString(), Distance);
+		UE_LOG(LogOSRMSStart, Log, TEXT("DEV-03: distance from %s to HIVE actor: %.1f cm."), *HIVEMarkerName.ToString(), Distance);
 	}
 	else
 	{
-		UE_LOG(LogOSRMSStart, Warning, TEXT("DEV-03: marker %s ontbreekt in %s."), *HIVEMarkerName.ToString(), *Rocket->GetName());
+		UE_LOG(LogOSRMSStart, Warning, TEXT("DEV-03: marker %s is missing in %s."), *HIVEMarkerName.ToString(), *Rocket->GetName());
 	}
 
-	// Controle: aanwezigheid van de grondstofinvoer (alleen registratie, geen functionaliteit).
+	// Check: presence of the resource input (registration only, no functionality).
 	if (const USceneComponent* InputMarker = FindMarker(Rocket, ResourceInputMarkerName))
 	{
-		UE_LOG(LogOSRMSStart, Log, TEXT("DEV-03: %s aanwezig op %s."), *ResourceInputMarkerName.ToString(), *InputMarker->GetComponentLocation().ToString());
+		UE_LOG(LogOSRMSStart, Log, TEXT("DEV-03: %s present at %s."), *ResourceInputMarkerName.ToString(), *InputMarker->GetComponentLocation().ToString());
 	}
 	else
 	{
-		UE_LOG(LogOSRMSStart, Warning, TEXT("DEV-03: marker %s ontbreekt in %s."), *ResourceInputMarkerName.ToString(), *Rocket->GetName());
+		UE_LOG(LogOSRMSStart, Warning, TEXT("DEV-03: marker %s is missing in %s."), *ResourceInputMarkerName.ToString(), *Rocket->GetName());
 	}
 
-	// Startrobots zichtbaar bij de robotuitvoer.
+	// Starter robots visible at the robot exit.
 	const USceneComponent* ExitMarker = FindMarker(Rocket, RobotExitMarkerName);
 	if (!ExitMarker)
 	{
-		UE_LOG(LogOSRMSStart, Error, TEXT("DEV-03: marker %s ontbreekt in %s; geen robots geplaatst."), *RobotExitMarkerName.ToString(), *Rocket->GetName());
+		UE_LOG(LogOSRMSStart, Error, TEXT("DEV-03: marker %s is missing in %s; no robots placed."), *RobotExitMarkerName.ToString(), *Rocket->GetName());
 		return;
 	}
 	const FTransform ExitTransform(ExitMarker->GetComponentQuat(), ExitMarker->GetComponentLocation());

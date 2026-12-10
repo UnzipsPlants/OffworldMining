@@ -16,7 +16,7 @@ namespace
 	{
 		if (Args.Num() < Count)
 		{
-			UE_LOG(LogOSRMSVoxel, Warning, TEXT("Verwacht %d hele getallen."), Count);
+			UE_LOG(LogOSRMSVoxel, Warning, TEXT("Expected %d integers."), Count);
 			return false;
 		}
 		Out.Reset();
@@ -50,14 +50,14 @@ namespace
 
 static FAutoConsoleCommandWithWorldAndArgs GOSRMSVoxelSpawnChunk(
 	TEXT("OSRMS.Voxel.SpawnChunk"),
-	TEXT("Toont een gebied. Gebruik: OSRMS.Voxel.SpawnChunk MinX MinY MinZ GrootteX GrootteY GrootteZ"),
+	TEXT("Shows an area. Usage: OSRMS.Voxel.SpawnChunk MinX MinY MinZ SizeX SizeY SizeZ"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			TArray<int32> V;
 			if (!World || !ParseInts(Args, 6, V)) { return; }
 			if (!SizeIsValid(V[3], V[4], V[5], 300000))
 			{
-				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Gebied te groot (maximaal 300.000 blokken)."));
+				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Area too large (maximum 300,000 blocks)."));
 				return;
 			}
 
@@ -67,16 +67,16 @@ static FAutoConsoleCommandWithWorldAndArgs GOSRMSVoxelSpawnChunk(
 			AOSRMSVoxelDebugChunk* Chunk = World->SpawnActor<AOSRMSVoxelDebugChunk>(OSRMSBlockToWorldCm(Min), FRotator::ZeroRotator, Params);
 			if (!Chunk)
 			{
-				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Chunk kon niet worden gemaakt."));
+				UE_LOG(LogOSRMSVoxel, Warning, TEXT("The chunk could not be created."));
 				return;
 			}
 			Chunk->BuildFromWorld(OSRMSGetDebugVoxelWorld(), Min, FIntVector(V[3], V[4], V[5]));
-			UE_LOG(LogOSRMSVoxel, Log, TEXT("Chunk gebouwd: %d vlakken"), Chunk->GetFaceCount());
+			UE_LOG(LogOSRMSVoxel, Log, TEXT("Chunk built: %d faces"), Chunk->GetFaceCount());
 		}));
 
 static FAutoConsoleCommandWithWorldAndArgs GOSRMSVoxelClearChunks(
 	TEXT("OSRMS.Voxel.ClearChunks"),
-	TEXT("Verwijdert alle getoonde chunks."),
+	TEXT("Removes all displayed chunks."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			if (!World) { return; }
@@ -89,19 +89,19 @@ static FAutoConsoleCommandWithWorldAndArgs GOSRMSVoxelClearChunks(
 			{
 				Chunk->Destroy();
 			}
-			UE_LOG(LogOSRMSVoxel, Log, TEXT("%d chunks verwijderd."), ToDestroy.Num());
+			UE_LOG(LogOSRMSVoxel, Log, TEXT("%d chunks removed."), ToDestroy.Num());
 		}));
 
 static FAutoConsoleCommand GOSRMSVoxelRemoveBox(
 	TEXT("OSRMS.Voxel.RemoveBox"),
-	TEXT("Verwijdert een kubus blokken. Gebruik: OSRMS.Voxel.RemoveBox MinX MinY MinZ GrootteX GrootteY GrootteZ"),
+	TEXT("Removes a box of blocks. Usage: OSRMS.Voxel.RemoveBox MinX MinY MinZ SizeX SizeY SizeZ"),
 	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
 		{
 			TArray<int32> V;
 			if (!ParseInts(Args, 6, V)) { return; }
 			if (!SizeIsValid(V[3], V[4], V[5], 1000000))
 			{
-				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Gebied te groot (maximaal 1.000.000 blokken)."));
+				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Area too large (maximum 1,000,000 blocks)."));
 				return;
 			}
 
@@ -117,12 +117,12 @@ static FAutoConsoleCommand GOSRMSVoxelRemoveBox(
 					}
 				}
 			}
-			UE_LOG(LogOSRMSVoxel, Log, TEXT("%d blokken verwijderd."), Removed);
+			UE_LOG(LogOSRMSVoxel, Log, TEXT("%d blocks removed."), Removed);
 		}));
 
 static FAutoConsoleCommandWithWorldAndArgs GOSRMSVoxelDigView(
 	TEXT("OSRMS.Voxel.DigView"),
-	TEXT("Graaft waar de editorcamera naartoe kijkt. Gebruik: OSRMS.Voxel.DigView [straal in meters, standaard 0.5] [maximale afstand in meters, standaard 200]"),
+	TEXT("Digs where the editor camera is looking. Usage: OSRMS.Voxel.DigView [radius in meters, default 0.5] [maximum distance in meters, default 200]"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 #if WITH_EDITOR
@@ -132,7 +132,7 @@ static FAutoConsoleCommandWithWorldAndArgs GOSRMSVoxelDigView(
 			const double MaxDistance = Args.Num() > 1 ? FCString::Atod(*Args[1]) : 200.0;
 			if (Radius < 0.5 || Radius > 10.0)
 			{
-				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Straal moet tussen 0,5 en 10 meter liggen."));
+				UE_LOG(LogOSRMSVoxel, Warning, TEXT("The radius must be between 0.5 and 10 meters."));
 				return;
 			}
 
@@ -144,7 +144,7 @@ static FAutoConsoleCommandWithWorldAndArgs GOSRMSVoxelDigView(
 			}
 			if (!Client)
 			{
-				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Geen editorviewport gevonden. Klik eerst in het viewport."));
+				UE_LOG(LogOSRMSVoxel, Warning, TEXT("No editor viewport found. Click in the viewport first."));
 				return;
 			}
 
@@ -156,7 +156,7 @@ static FAutoConsoleCommandWithWorldAndArgs GOSRMSVoxelDigView(
 			}
 			if (!AnyChunk)
 			{
-				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Geen chunk aanwezig. Gebruik eerst SpawnChunk of StreamStart."));
+				UE_LOG(LogOSRMSVoxel, Warning, TEXT("No chunk present. Use SpawnChunk or StreamStart first."));
 				return;
 			}
 
@@ -167,7 +167,7 @@ static FAutoConsoleCommandWithWorldAndArgs GOSRMSVoxelDigView(
 			FOSRMSBlockCoord Hit;
 			if (!RaycastSolid(Voxel, OriginMeters, Direction, MaxDistance, Hit))
 			{
-				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Niets geraakt binnen %.0f m."), MaxDistance);
+				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Nothing hit within %.0f m."), MaxDistance);
 				return;
 			}
 
@@ -189,8 +189,9 @@ static FAutoConsoleCommandWithWorldAndArgs GOSRMSVoxelDigView(
 					}
 				}
 			}
-			UE_LOG(LogOSRMSVoxel, Log, TEXT("Gegraven: %d blokken rond blok (%d,%d,%d)."), Removed, Hit.X, Hit.Y, Hit.Z);
+			UE_LOG(LogOSRMSVoxel, Log, TEXT("Dug: %d blocks around block (%d,%d,%d)."), Removed, Hit.X, Hit.Y, Hit.Z);
 
+			// Rebuild every chunk within 3 blocks of the dug area, because the smooth surface reaches beyond the blocks.
 			const FOSRMSBlockCoord BoxMin(Hit.X - R - 3, Hit.Y - R - 3, Hit.Z - R - 3);
 			const FOSRMSBlockCoord BoxMax(Hit.X + R + 3, Hit.Y + R + 3, Hit.Z + R + 3);
 			int32 Rebuilt = 0;
@@ -202,15 +203,15 @@ static FAutoConsoleCommandWithWorldAndArgs GOSRMSVoxelDigView(
 					++Rebuilt;
 				}
 			}
-			UE_LOG(LogOSRMSVoxel, Log, TEXT("%d chunks opnieuw opgebouwd."), Rebuilt);
+			UE_LOG(LogOSRMSVoxel, Log, TEXT("%d chunks rebuilt."), Rebuilt);
 #else
-			UE_LOG(LogOSRMSVoxel, Warning, TEXT("Dit commando werkt alleen in de editor."));
+			UE_LOG(LogOSRMSVoxel, Warning, TEXT("This command only works in the editor."));
 #endif
 		}));
 
 static FAutoConsoleCommandWithWorldAndArgs GOSRMSVoxelStreamStart(
 	TEXT("OSRMS.Voxel.StreamStart"),
-	TEXT("Start het laden en ontladen van chunks rond de camera. Gebruik: OSRMS.Voxel.StreamStart [straal in chunks, standaard 4] [maximaal aantal bouwacties per tick, standaard 2]"),
+	TEXT("Starts loading and unloading chunks around the camera. Usage: OSRMS.Voxel.StreamStart [radius in chunks, default 4] [maximum builds per tick, default 2]"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			if (!World) { return; }
@@ -219,7 +220,7 @@ static FAutoConsoleCommandWithWorldAndArgs GOSRMSVoxelStreamStart(
 			const int32 Builds = Args.Num() > 1 ? FCString::Atoi(*Args[1]) : 2;
 			if (Radius < 1 || Radius > 8 || Builds < 1 || Builds > 16)
 			{
-				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Straal moet 1 tot 8 zijn en bouwacties 1 tot 16."));
+				UE_LOG(LogOSRMSVoxel, Warning, TEXT("The radius must be 1 to 8 and the builds 1 to 16."));
 				return;
 			}
 
@@ -237,7 +238,7 @@ static FAutoConsoleCommandWithWorldAndArgs GOSRMSVoxelStreamStart(
 			}
 			if (!Streamer)
 			{
-				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Streamer kon niet worden gemaakt."));
+				UE_LOG(LogOSRMSVoxel, Warning, TEXT("The streamer could not be created."));
 				return;
 			}
 			Streamer->Configure(Radius, Builds);
@@ -259,12 +260,12 @@ static FAutoConsoleCommandWithWorldAndArgs GOSRMSVoxelStreamStart(
 				}
 			}
 #endif
-			UE_LOG(LogOSRMSVoxel, Log, TEXT("Streaming gestart: straal %d chunks, %d bouwacties per tick."), Radius, Builds);
+			UE_LOG(LogOSRMSVoxel, Log, TEXT("Streaming started: radius %d chunks, %d builds per tick."), Radius, Builds);
 		}));
 
 static FAutoConsoleCommandWithWorldAndArgs GOSRMSVoxelStreamStop(
 	TEXT("OSRMS.Voxel.StreamStop"),
-	TEXT("Stopt het streamen en verwijdert alle geladen chunks."),
+	TEXT("Stops streaming and removes all loaded chunks."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			if (!World) { return; }
@@ -278,12 +279,12 @@ static FAutoConsoleCommandWithWorldAndArgs GOSRMSVoxelStreamStop(
 				Streamer->UnloadAll();
 				Streamer->Destroy();
 			}
-			UE_LOG(LogOSRMSVoxel, Log, TEXT("Streaming gestopt."));
+			UE_LOG(LogOSRMSVoxel, Log, TEXT("Streaming stopped."));
 		}));
 
 static FAutoConsoleCommandWithWorldAndArgs GOSRMSVoxelStreamStats(
 	TEXT("OSRMS.Voxel.StreamStats"),
-	TEXT("Toont de status van het streamen."),
+	TEXT("Shows the streaming status."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			if (!World) { return; }
@@ -292,5 +293,5 @@ static FAutoConsoleCommandWithWorldAndArgs GOSRMSVoxelStreamStats(
 				It->LogStats();
 				return;
 			}
-			UE_LOG(LogOSRMSVoxel, Warning, TEXT("Geen streamer actief. Gebruik OSRMS.Voxel.StreamStart."));
+			UE_LOG(LogOSRMSVoxel, Warning, TEXT("No streamer active. Use OSRMS.Voxel.StreamStart."));
 		}));

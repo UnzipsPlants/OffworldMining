@@ -15,7 +15,7 @@ namespace
 			if (!Cached.IsValid() && !bWarned)
 			{
 				bWarned = true;
-				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Materiaal /Game/Starter-asteroid/Materials/M_VoxelVertexColor niet gevonden; het terrein blijft grijs."));
+				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Material /Game/Starter-asteroid/Materials/M_VoxelVertexColor not found; the terrain stays grey."));
 			}
 		}
 		return Cached.Get();
