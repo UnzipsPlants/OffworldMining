@@ -3,7 +3,7 @@
 namespace
 {
 	constexpr float Iso = 0.5f;
-	// Hoe zwaar het eigen blok meetelt tegenover de buurblokken. Hoger geeft scherpere gaten.
+	// How heavily the block itself counts relative to its neighbours. Higher gives sharper holes.
 	constexpr float SelfWeight = 0.85f;
 
 	const int32 GEdges[12][2] =
@@ -16,16 +16,24 @@ namespace
 	FLinearColor CompositionToColor(const FOSRMSBlockComposition& C, const FOSRMSBlockCoord& Coord)
 	{
 		const FLinearColor RockColor(0.16f, 0.15f, 0.14f, 1.0f);
+		const FLinearColor SilicateColor(0.30f, 0.27f, 0.23f, 1.0f);
 		const FLinearColor IronColor(0.45f, 0.20f, 0.10f, 1.0f);
 		const FLinearColor CarbonColor(0.02f, 0.02f, 0.025f, 1.0f);
 		const FLinearColor CopperColor(0.10f, 0.40f, 0.32f, 1.0f);
+		const FLinearColor NickelColor(0.72f, 0.08f, 0.04f, 1.0f);
+		const FLinearColor TitaniumColor(0.60f, 0.62f, 0.66f, 1.0f);
+		const FLinearColor HydratedColor(0.04f, 0.30f, 0.85f, 1.0f);
 		const FLinearColor UraniumColor(0.45f, 0.75f, 0.12f, 1.0f);
 
 		const float Inv = 0.01f;
 		FLinearColor Result = RockColor * (float(C.Rock) * Inv)
+			+ SilicateColor * (float(C.SilicateRock) * Inv)
 			+ IronColor * (float(C.IronOre) * Inv)
 			+ CarbonColor * (float(C.Carbon) * Inv)
 			+ CopperColor * (float(C.CopperOre) * Inv)
+			+ NickelColor * (float(C.NickelMaterial) * Inv)
+			+ TitaniumColor * (float(C.TitaniumMinerals) * Inv)
+			+ HydratedColor * (float(C.HydratedMinerals) * Inv)
 			+ UraniumColor * (float(C.Uranium) * Inv);
 
 		const uint32 H = HashCombine(HashCombine(::GetTypeHash(Coord.X), ::GetTypeHash(Coord.Y)), ::GetTypeHash(Coord.Z));
@@ -47,7 +55,7 @@ FOSRMSMeshData OSRMSVoxelMesher::BuildSurface(const FOSRMSVoxelWorld& World, con
 		return Data;
 	}
 
-	// Stap 1: ruwe veldwaarden voor alle blokken in het gebied plus een rand van 2 blokken.
+	// Step 1: raw field values for all blocks in the area plus a border of 2 blocks.
 	const int32 Ox = Nx + 4;
 	const int32 Oy = Ny + 4;
 	const int32 Oz = Nz + 4;
@@ -64,7 +72,7 @@ FOSRMSMeshData OSRMSVoxelMesher::BuildSurface(const FOSRMSVoxelWorld& World, con
 		}
 	}
 
-	// Stap 2: lichte menging met de 26 buurblokken (rondt de hoeken van gegraven delen af).
+	// Step 2: light blending with the 26 neighbouring blocks (rounds the corners of dug areas).
 	const int32 Sx = Nx + 2;
 	const int32 Sy = Ny + 2;
 	const int32 Sz = Nz + 2;
@@ -118,7 +126,7 @@ FOSRMSMeshData OSRMSVoxelMesher::BuildSurface(const FOSRMSVoxelWorld& World, con
 			return SampleColor[I];
 		};
 
-	// Stap 3: per cel (tussen 8 blokmiddelpunten) maximaal één hoekpunt, aangemaakt wanneer het nodig is.
+	// Step 3: at most one vertex per cell (between 8 block centres), created when needed.
 	TArray<int32> CellVertex;
 	CellVertex.Init(-1, (Nx + 1) * (Ny + 1) * (Nz + 1));
 
@@ -156,12 +164,14 @@ FOSRMSMeshData OSRMSVoxelMesher::BuildSurface(const FOSRMSVoxelWorld& World, con
 			}
 			const FVector Pos = (Count > 0) ? Sum / double(Count) : FVector(double(Ci), double(Cj), double(Ck));
 
+			// The normal points towards lower field values, which is outward from the rock.
 			const FVector Gradient(
 				double((V[1] + V[3] + V[5] + V[7]) - (V[0] + V[2] + V[4] + V[6])),
 				double((V[2] + V[3] + V[6] + V[7]) - (V[0] + V[1] + V[4] + V[5])),
 				double((V[4] + V[5] + V[6] + V[7]) - (V[0] + V[1] + V[2] + V[3])));
 			const FVector Normal = (-Gradient).GetSafeNormal(UE_SMALL_NUMBER, FVector::UpVector);
 
+			// Colour: average of the solid corner blocks, so veins blend softly over the surface.
 			FLinearColor Colour(0.0f, 0.0f, 0.0f, 0.0f);
 			int32 SolidCorners = 0;
 			for (int32 i = 0; i < 8; ++i)
@@ -191,6 +201,7 @@ FOSRMSMeshData OSRMSVoxelMesher::BuildSurface(const FOSRMSVoxelWorld& World, con
 			const int32 I2 = GetVertex(C2[0], C2[1], C2[2]);
 			const int32 I3 = GetVertex(C3[0], C3[1], C3[2]);
 
+			// Choose the winding so that the front of the triangles faces outward.
 			const FVector Cross = FVector::CrossProduct(Data.Vertices[I1] - Data.Vertices[I0], Data.Vertices[I2] - Data.Vertices[I0]);
 			const FVector Outward = Data.Normals[I0] + Data.Normals[I1] + Data.Normals[I2] + Data.Normals[I3];
 			if (FVector::DotProduct(Cross, Outward) > 0.0)
@@ -204,7 +215,7 @@ FOSRMSMeshData OSRMSVoxelMesher::BuildSurface(const FOSRMSVoxelWorld& World, con
 			++Data.FaceCount;
 		};
 
-	// Stap 4: per rand met een tekenwissel een vlak door de vier omliggende cellen.
+	// Step 4: for every edge with a sign change, create a face through the four surrounding cells.
 	for (int32 Z = 1; Z <= Nz; ++Z)
 	{
 		for (int32 Y = 1; Y <= Ny; ++Y)

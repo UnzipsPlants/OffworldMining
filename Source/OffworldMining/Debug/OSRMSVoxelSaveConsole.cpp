@@ -56,36 +56,36 @@ namespace
 
 static FAutoConsoleCommand GOSRMSVoxelSave(
 	TEXT("OSRMS.Voxel.Save"),
-	TEXT("Bewaart de wijzigingen. Gebruik: OSRMS.Voxel.Save [naam, standaard start]"),
+	TEXT("Saves the edits. Usage: OSRMS.Voxel.Save [name, default start]"),
 	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
 		{
 			const FString Name = NameFromArgs(Args);
 			if (!IsValidName(Name))
 			{
-				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Naam mag alleen letters, cijfers en _ bevatten (maximaal 40 tekens)."));
+				UE_LOG(LogOSRMSVoxel, Warning, TEXT("The name may only contain letters, digits and _ (maximum 40 characters)."));
 				return;
 			}
 			const FString Path = MakeSavePath(Name);
 			FString Message;
 			const bool bOk = OSRMSGetDebugVoxelWorld().SaveEdits(Path, Message);
-			UE_LOG(LogOSRMSVoxel, Log, TEXT("Opslaan %s: %s (%s)"), bOk ? TEXT("gelukt") : TEXT("mislukt"), *Message, *Path);
+			UE_LOG(LogOSRMSVoxel, Log, TEXT("Save %s: %s (%s)"), bOk ? TEXT("succeeded") : TEXT("failed"), *Message, *Path);
 		}));
 
 static FAutoConsoleCommandWithWorldAndArgs GOSRMSVoxelLoad(
 	TEXT("OSRMS.Voxel.Load"),
-	TEXT("Laadt bewaarde wijzigingen. Gebruik: OSRMS.Voxel.Load [naam, standaard start]"),
+	TEXT("Loads saved edits. Usage: OSRMS.Voxel.Load [name, default start]"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			const FString Name = NameFromArgs(Args);
 			if (!IsValidName(Name))
 			{
-				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Naam mag alleen letters, cijfers en _ bevatten (maximaal 40 tekens)."));
+				UE_LOG(LogOSRMSVoxel, Warning, TEXT("The name may only contain letters, digits and _ (maximum 40 characters)."));
 				return;
 			}
 			const FString Path = MakeSavePath(Name);
 			FString Message;
 			const bool bOk = OSRMSGetDebugVoxelWorld().LoadEdits(Path, Message);
-			UE_LOG(LogOSRMSVoxel, Log, TEXT("Laden %s: %s (%s)"), bOk ? TEXT("gelukt") : TEXT("mislukt"), *Message, *Path);
+			UE_LOG(LogOSRMSVoxel, Log, TEXT("Load %s: %s (%s)"), bOk ? TEXT("succeeded") : TEXT("failed"), *Message, *Path);
 			if (bOk)
 			{
 				RefreshChunks(World);
@@ -94,17 +94,17 @@ static FAutoConsoleCommandWithWorldAndArgs GOSRMSVoxelLoad(
 
 static FAutoConsoleCommandWithWorldAndArgs GOSRMSVoxelReset(
 	TEXT("OSRMS.Voxel.Reset"),
-	TEXT("Verwijdert alle wijzigingen uit het geheugen (het opgeslagen bestand blijft staan)."),
+	TEXT("Removes all edits from memory (the saved file stays in place)."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			OSRMSGetDebugVoxelWorld().ClearEdits();
 			RefreshChunks(World);
-			UE_LOG(LogOSRMSVoxel, Log, TEXT("Alle wijzigingen uit het geheugen gewist."));
+			UE_LOG(LogOSRMSVoxel, Log, TEXT("All edits cleared from memory."));
 		}));
 
 static FAutoConsoleCommand GOSRMSVoxelTestSave(
 	TEXT("OSRMS.Voxel.TestSave"),
-	TEXT("Voert de controles van opslaan en laden uit."),
+	TEXT("Runs the save and load checks."),
 	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
 		{
 			int32 Passed = 0;
@@ -116,7 +116,7 @@ static FAutoConsoleCommand GOSRMSVoxelTestSave(
 				};
 
 			const FString PathA = MakeSavePath(TEXT("_test"));
-			const FString PathB = MakeSavePath(TEXT("_test_afgekapt"));
+			const FString PathB = MakeSavePath(TEXT("_test_truncated"));
 			FString Message;
 
 			FOSRMSVoxelWorld A(5000.0, 1, 0.12);
@@ -141,13 +141,13 @@ static FAutoConsoleCommand GOSRMSVoxelTestSave(
 				}
 			}
 
-			Check(A.SaveEdits(PathA, Message), TEXT("Opslaan lukt"));
-			UE_LOG(LogOSRMSVoxel, Log, TEXT("Opslaan: %s"), *Message);
+			Check(A.SaveEdits(PathA, Message), TEXT("Saving succeeds"));
+			UE_LOG(LogOSRMSVoxel, Log, TEXT("Save: %s"), *Message);
 
 			FOSRMSVoxelWorld B(5000.0, 1, 0.12);
-			Check(B.LoadEdits(PathA, Message), TEXT("Laden lukt"));
-			Check(B.GetRemovedCount() == A.GetRemovedCount(), TEXT("Aantal verwijderde blokken is gelijk"));
-			Check(B.GetEditedChunkCount() == A.GetEditedChunkCount(), TEXT("Aantal bewerkte chunks is gelijk"));
+			Check(B.LoadEdits(PathA, Message), TEXT("Loading succeeds"));
+			Check(B.GetRemovedCount() == A.GetRemovedCount(), TEXT("Removed block count is equal"));
+			Check(B.GetEditedChunkCount() == A.GetEditedChunkCount(), TEXT("Edited chunk count is equal"));
 
 			FRandomStream Rng(77);
 			bool bAllEqual = true;
@@ -168,7 +168,7 @@ static FAutoConsoleCommand GOSRMSVoxelTestSave(
 					break;
 				}
 			}
-			Check(bAllEqual, TEXT("Alle gecontroleerde blokken zijn na laden gelijk"));
+			Check(bAllEqual, TEXT("All checked blocks are equal after loading"));
 
 			TArray<uint8> Bytes;
 			FFileHelper::LoadFileToArray(Bytes, *PathA);
@@ -177,15 +177,15 @@ static FAutoConsoleCommand GOSRMSVoxelTestSave(
 			FFileHelper::SaveArrayToFile(Half, *PathB);
 			FOSRMSVoxelWorld C(5000.0, 1, 0.12);
 			const bool bTruncatedLoaded = C.LoadEdits(PathB, Message);
-			Check(!bTruncatedLoaded && C.GetRemovedCount() == 0, TEXT("Afgekapt bestand wordt geweigerd en de wereld blijft leeg"));
+			Check(!bTruncatedLoaded && C.GetRemovedCount() == 0, TEXT("A truncated file is rejected and the world stays empty"));
 
 			FOSRMSVoxelWorld D(5000.0, 2, 0.12);
-			Check(!D.LoadEdits(PathA, Message), TEXT("Bestand van een andere wereld wordt geweigerd"));
+			Check(!D.LoadEdits(PathA, Message), TEXT("A file from a different world is rejected"));
 
 			B.ClearEdits();
-			Check(B.GetRemovedCount() == 0 && B.GetEditedChunkCount() == 0, TEXT("Wissen werkt"));
+			Check(B.GetRemovedCount() == 0 && B.GetEditedChunkCount() == 0, TEXT("Clearing works"));
 
 			IFileManager::Get().Delete(*PathA);
 			IFileManager::Get().Delete(*PathB);
-			UE_LOG(LogOSRMSVoxel, Log, TEXT("Test klaar: %d geslaagd, %d mislukt"), Passed, Failed);
+			UE_LOG(LogOSRMSVoxel, Log, TEXT("Test finished: %d passed, %d failed"), Passed, Failed);
 		}));

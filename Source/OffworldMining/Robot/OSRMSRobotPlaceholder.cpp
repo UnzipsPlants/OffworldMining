@@ -1,4 +1,4 @@
-// DEV-03 Startertestomgeving: tijdelijke placeholder voor een startrobot.
+// DEV-03 Starter test environment: temporary placeholder for a starter robot.
 
 #include "OSRMSRobotPlaceholder.h"
 

@@ -16,12 +16,16 @@ public:
 	virtual void Tick(float DeltaSeconds) override;
 	virtual bool ShouldTickIfViewportsOnly() const override { return true; }
 
-	// Voegt alle vaste blokken in het gebied toe aan de takenlijst. Geeft het aantal nieuwe blokken terug.
+	// Adds all solid blocks in the area to the task list. Returns the number of newly added blocks.
 	int32 AddVolume(const FOSRMSBlockCoord& Min, const FIntVector& Size);
 	bool RequestTarget(const FVector& FromMeters, FOSRMSBlockCoord& OutBlock, FVector& OutStandMeters);
 	void ReleaseTarget(const FOSRMSBlockCoord& Block);
 	void OnBlockDug(const FOSRMSBlockCoord& Block);
 	void Deliver(const int32* Amounts);
+
+	// Takes up to Amount E of rock for Stone Composite. Takes Rock first and SilicateRock only when Rock is short.
+// Returns the amount actually taken.
+	int32 TakeRockForStoneComposite(int32 Amount);
 
 	void SetTimeScale(float InTimeScale) { TimeScale = InTimeScale; }
 	float GetTimeScale() const { return TimeScale; }
@@ -32,9 +36,9 @@ private:
 	TSet<FOSRMSBlockCoord> Pending;
 	TSet<FOSRMSBlockCoord> Claimed;
 	TArray<FOSRMSBlockCoord> DirtyBlocks;
-	int64 StockE[5] = { 0, 0, 0, 0, 0 };
+	int64 StockE[OSRMSVoxelConstants::ResourceCount] = {};
 	int32 TotalDug = 0;
 	float TimeScale = 1.0f;
-	// Tijdelijk afleverpunt (waar later de HIVE komt), in meters vanaf het centrum.
+	// Temporary drop-off point (where the HIVE will go later), in meters from the centre.
 	FVector DropoffMeters = FVector(0.5, 0.5, 5000.5);
 };

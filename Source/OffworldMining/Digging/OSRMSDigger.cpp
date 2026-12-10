@@ -18,7 +18,7 @@ AOSRMSDigger::AOSRMSDigger()
 	}
 	Body->SetMobility(EComponentMobility::Movable);
 	Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
-	// De kubus is 1 m; de Digger is 2,5 m lang, 1 m breed en 1 m hoog.
+	// The cube is 1 m; the Digger is 2.5 m long, 1 m wide and 1 m high.
 	Body->SetRelativeScale3D(FVector(2.5, 1.0, 1.0));
 }
 
@@ -33,17 +33,17 @@ const TCHAR* AOSRMSDigger::GetStateText() const
 {
 	switch (State)
 	{
-	case EOSRMSDiggerState::Idle:            return TEXT("wacht");
-	case EOSRMSDiggerState::MovingToTarget:  return TEXT("loopt naar blok");
-	case EOSRMSDiggerState::Digging:         return TEXT("graaft");
-	default:                                 return TEXT("brengt lading weg");
+	case EOSRMSDiggerState::Idle:            return TEXT("idle");
+	case EOSRMSDiggerState::MovingToTarget:  return TEXT("walking to block");
+	case EOSRMSDiggerState::Digging:         return TEXT("digging");
+	default:                                 return TEXT("carrying load away");
 	}
 }
 
 int32 AOSRMSDigger::GetLoadTotal() const
 {
 	int32 Total = 0;
-	for (int32 i = 0; i < 5; ++i)
+	for (int32 i = 0; i < OSRMSVoxelConstants::ResourceCount; ++i)
 	{
 		Total += Load[i];
 	}
@@ -83,11 +83,12 @@ void AOSRMSDigger::FinishDig(AOSRMSDigManager* Mgr)
 	const FOSRMSBlockComposition C = World.GetComposition(Target);
 	if (World.RemoveBlock(Target))
 	{
-		Load[0] += C.Rock;
-		Load[1] += C.IronOre;
-		Load[2] += C.Carbon;
-		Load[3] += C.CopperOre;
-		Load[4] += C.Uranium;
+		int32 Amounts[OSRMSVoxelConstants::ResourceCount];
+		C.GetAmounts(Amounts);
+		for (int32 i = 0; i < OSRMSVoxelConstants::ResourceCount; ++i)
+		{
+			Load[i] += Amounts[i];
+		}
 		Mgr->OnBlockDug(Target);
 	}
 	else
@@ -156,7 +157,7 @@ void AOSRMSDigger::Tick(float DeltaSeconds)
 		if (MoveTowards(Mgr->GetDropoffMeters(), Dt))
 		{
 			Mgr->Deliver(Load);
-			for (int32 i = 0; i < 5; ++i)
+			for (int32 i = 0; i < OSRMSVoxelConstants::ResourceCount; ++i)
 			{
 				Load[i] = 0;
 			}

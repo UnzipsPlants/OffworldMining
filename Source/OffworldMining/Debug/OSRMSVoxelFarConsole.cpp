@@ -11,14 +11,14 @@
 
 static FAutoConsoleCommandWithWorldAndArgs GOSRMSVoxelFarShow(
 	TEXT("OSRMS.Voxel.FarShow"),
-	TEXT("Toont de verre weergave van de hele asteroide. Gebruik: OSRMS.Voxel.FarShow [segmenten, even getal 32 tot 360, standaard 160]"),
+	TEXT("Shows the far view of the whole asteroid. Usage: OSRMS.Voxel.FarShow [segments, even number 32 to 360, default 160]"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			if (!World) { return; }
 			const int32 Segments = Args.Num() > 0 ? FCString::Atoi(*Args[0]) : 160;
 			if (Segments < 32 || Segments > 360 || (Segments % 2) != 0)
 			{
-				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Segmenten moet een even getal tussen 32 en 360 zijn."));
+				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Segments must be an even number between 32 and 360."));
 				return;
 			}
 
@@ -36,16 +36,16 @@ static FAutoConsoleCommandWithWorldAndArgs GOSRMSVoxelFarShow(
 			}
 			if (!Shell)
 			{
-				UE_LOG(LogOSRMSVoxel, Warning, TEXT("De schil kon niet worden gemaakt."));
+				UE_LOG(LogOSRMSVoxel, Warning, TEXT("The shell could not be created."));
 				return;
 			}
-			// De straal 5000 m komt overeen met de wereld uit OSRMSGetDebugVoxelWorld().
+			// The radius of 5000 m matches the world from OSRMSGetDebugVoxelWorld().
 			Shell->Build(OSRMSGetDebugVoxelWorld(), Segments);
 		}));
 
 static FAutoConsoleCommandWithWorldAndArgs GOSRMSVoxelFarHide(
 	TEXT("OSRMS.Voxel.FarHide"),
-	TEXT("Verwijdert de verre weergave."),
+	TEXT("Removes the far view."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			if (!World) { return; }
@@ -58,19 +58,19 @@ static FAutoConsoleCommandWithWorldAndArgs GOSRMSVoxelFarHide(
 			{
 				Shell->Destroy();
 			}
-			UE_LOG(LogOSRMSVoxel, Log, TEXT("Verre weergave verwijderd."));
+			UE_LOG(LogOSRMSVoxel, Log, TEXT("Far view removed."));
 		}));
 
 static FAutoConsoleCommandWithWorldAndArgs GOSRMSVoxelViewAltitude(
 	TEXT("OSRMS.Voxel.ViewAltitude"),
-	TEXT("Zet de editorcamera boven de rand. Gebruik: OSRMS.Voxel.ViewAltitude [hoogte in meters] [kijkhoek omlaag in graden, -90 tot 0, standaard -45]"),
+	TEXT("Moves the editor camera above the surface. Usage: OSRMS.Voxel.ViewAltitude [altitude in meters] [downward view angle in degrees, -90 to 0, default -45]"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 #if WITH_EDITOR
 			if (!World || !GEditor) { return; }
 			if (Args.Num() < 1)
 			{
-				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Geef een hoogte in meters op."));
+				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Enter an altitude in meters."));
 				return;
 			}
 			const double Altitude = FMath::Clamp(FCString::Atod(*Args[0]), 1.0, 100000.0);
@@ -84,14 +84,14 @@ static FAutoConsoleCommandWithWorldAndArgs GOSRMSVoxelViewAltitude(
 			}
 			if (!Client)
 			{
-				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Geen editorviewport gevonden. Klik eerst in het viewport."));
+				UE_LOG(LogOSRMSVoxel, Warning, TEXT("No editor viewport found. Click in the viewport first."));
 				return;
 			}
 			Client->SetViewLocation(FVector(0.0, 0.0, Altitude * 100.0));
 			Client->SetViewRotation(FRotator(Pitch, 0.0, 0.0));
 			Client->Invalidate();
-			UE_LOG(LogOSRMSVoxel, Log, TEXT("Camera op %.0f m hoogte, kijkhoek %.0f graden."), Altitude, Pitch);
+			UE_LOG(LogOSRMSVoxel, Log, TEXT("Camera at %.0f m altitude, view angle %.0f degrees."), Altitude, Pitch);
 #else
-			UE_LOG(LogOSRMSVoxel, Warning, TEXT("Dit commando werkt alleen in de editor."));
+			UE_LOG(LogOSRMSVoxel, Warning, TEXT("This command only works in the editor."));
 #endif
 		}));

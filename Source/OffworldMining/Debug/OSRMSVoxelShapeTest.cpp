@@ -3,7 +3,7 @@
 
 static FAutoConsoleCommand GOSRMSVoxelTestShape(
 	TEXT("OSRMS.Voxel.TestShape"),
-	TEXT("Voert de controles van de asteroidevorm uit."),
+	TEXT("Runs the asteroid shape checks."),
 	FConsoleCommandWithArgsDelegate::CreateLambda([](const TArray<FString>& Args)
 		{
 			int32 Passed = 0;
@@ -15,11 +15,11 @@ static FAutoConsoleCommand GOSRMSVoxelTestShape(
 				};
 
 			FOSRMSVoxelWorld Shaped(5000.0, 1, 0.12);
-			Check(FMath::Abs(Shaped.GetSurfaceRadius(FVector(0.0, 0.0, 1.0)) - 5000.0) < 0.01, TEXT("Bovenkant ligt op 5000 m"));
-			Check(Shaped.GetBlockState(FOSRMSBlockCoord(0, 0, 4999)) == EOSRMSBlockState::Solid, TEXT("Blok 4999 boven is Solid"));
-			Check(Shaped.GetBlockState(FOSRMSBlockCoord(0, 0, 5000)) == EOSRMSBlockState::Outside, TEXT("Blok 5000 boven is Outside"));
-			Check(Shaped.GetMaxSurfaceRadius() - Shaped.GetMinSurfaceRadius() > 500.0, TEXT("De asteroide is niet rond"));
-			Check(Shaped.GetMinSurfaceRadius() > 3000.0, TEXT("De kleinste straal blijft redelijk"));
+			Check(FMath::Abs(Shaped.GetSurfaceRadius(FVector(0.0, 0.0, 1.0)) - 5000.0) < 0.01, TEXT("The top lies at 5000 m"));
+			Check(Shaped.GetBlockState(FOSRMSBlockCoord(0, 0, 4999)) == EOSRMSBlockState::Solid, TEXT("Block 4999 at the top is Solid"));
+			Check(Shaped.GetBlockState(FOSRMSBlockCoord(0, 0, 5000)) == EOSRMSBlockState::Outside, TEXT("Block 5000 at the top is Outside"));
+			Check(Shaped.GetMaxSurfaceRadius() - Shaped.GetMinSurfaceRadius() > 500.0, TEXT("The asteroid is not round"));
+			Check(Shaped.GetMinSurfaceRadius() > 3000.0, TEXT("The smallest radius stays reasonable"));
 
 			FRandomStream Rng(1234);
 			int32 Checked = 0;
@@ -53,9 +53,9 @@ static FAutoConsoleCommand GOSRMSVoxelTestShape(
 				if (Class == EOSRMSChunkClass::Empty) { ++EmptyCount; if (SolidBlocks > 0) { ++Bad; } }
 				else { ++SolidCount; if (SolidBlocks != OSRMSVoxelConstants::BlocksPerChunk) { ++Bad; } }
 			}
-			Check(Checked > 50, TEXT("Voldoende chunks gecontroleerd"));
-			Check(Bad == 0, TEXT("Chunkindeling klopt met de blokken"));
-			UE_LOG(LogOSRMSVoxel, Log, TEXT("Gecontroleerd: %d chunks (%d leeg, %d massief), straal %.0f tot %.0f m"),
+			Check(Checked > 50, TEXT("Enough chunks checked"));
+			Check(Bad == 0, TEXT("Chunk classification matches the blocks"));
+			UE_LOG(LogOSRMSVoxel, Log, TEXT("Checked: %d chunks (%d empty, %d solid), radius %.0f to %.0f m"),
 				Checked, EmptyCount, SolidCount, Shaped.GetMinSurfaceRadius(), Shaped.GetMaxSurfaceRadius());
-			UE_LOG(LogOSRMSVoxel, Log, TEXT("Test klaar: %d geslaagd, %d mislukt"), Passed, Failed);
+			UE_LOG(LogOSRMSVoxel, Log, TEXT("Test finished: %d passed, %d failed"), Passed, Failed);
 		}));

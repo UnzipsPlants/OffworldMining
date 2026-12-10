@@ -30,7 +30,7 @@ namespace
 
 static FAutoConsoleCommandWithWorldAndArgs GOSRMSDiggerSpawn(
 	TEXT("OSRMS.Digger.Spawn"),
-	TEXT("Plaatst een Digger. Gebruik: OSRMS.Digger.Spawn [X Y Z in meters vanaf het centrum, standaard bij de bovenkant]"),
+	TEXT("Places a Digger. Usage: OSRMS.Digger.Spawn [X Y Z in meters from the centre, default near the top]"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			if (!World) { return; }
@@ -44,7 +44,7 @@ static FAutoConsoleCommandWithWorldAndArgs GOSRMSDiggerSpawn(
 			for (TActorIterator<AOSRMSDigger> It(World); It; ++It) { ++Count; }
 			if (Count >= 8)
 			{
-				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Maximaal 8 Diggers."));
+				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Maximum of 8 Diggers."));
 				return;
 			}
 
@@ -54,22 +54,22 @@ static FAutoConsoleCommandWithWorldAndArgs GOSRMSDiggerSpawn(
 			AOSRMSDigger* Digger = World->SpawnActor<AOSRMSDigger>(FVector::ZeroVector, FRotator::ZeroRotator, Params);
 			if (!Manager || !Digger)
 			{
-				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Digger kon niet worden gemaakt."));
+				UE_LOG(LogOSRMSVoxel, Warning, TEXT("The Digger could not be created."));
 				return;
 			}
 			Digger->Init(Manager, Start);
-			UE_LOG(LogOSRMSVoxel, Log, TEXT("Digger geplaatst op (%.1f, %.1f, %.1f)."), Start.X, Start.Y, Start.Z);
+			UE_LOG(LogOSRMSVoxel, Log, TEXT("Digger placed at (%.1f, %.1f, %.1f)."), Start.X, Start.Y, Start.Z);
 		}));
 
 static FAutoConsoleCommandWithWorldAndArgs GOSRMSDiggerDig(
 	TEXT("OSRMS.Digger.Dig"),
-	TEXT("Geeft een gebied op om te graven. Gebruik: OSRMS.Digger.Dig MinX MinY MinZ GrootteX GrootteY GrootteZ"),
+	TEXT("Assigns an area to dig. Usage: OSRMS.Digger.Dig MinX MinY MinZ SizeX SizeY SizeZ"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			if (!World) { return; }
 			if (Args.Num() < 6)
 			{
-				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Verwacht 6 hele getallen."));
+				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Expected 6 integers."));
 				return;
 			}
 			const int32 Mx = FCString::Atoi(*Args[0]);
@@ -80,36 +80,36 @@ static FAutoConsoleCommandWithWorldAndArgs GOSRMSDiggerDig(
 			const int32 Sz = FCString::Atoi(*Args[5]);
 			if (Sx <= 0 || Sy <= 0 || Sz <= 0 || (int64(Sx) * Sy * Sz) > 20000)
 			{
-				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Gebied te groot (maximaal 20.000 blokken)."));
+				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Area too large (maximum 20,000 blocks)."));
 				return;
 			}
 			AOSRMSDigManager* Manager = GetOrCreateManager(World);
 			if (!Manager) { return; }
 			const int32 Added = Manager->AddVolume(FOSRMSBlockCoord(Mx, My, Mz), FIntVector(Sx, Sy, Sz));
-			UE_LOG(LogOSRMSVoxel, Log, TEXT("%d vaste blokken toegevoegd aan de takenlijst."), Added);
+			UE_LOG(LogOSRMSVoxel, Log, TEXT("%d solid blocks added to the task list."), Added);
 		}));
 
 static FAutoConsoleCommandWithWorldAndArgs GOSRMSDiggerTimeScale(
 	TEXT("OSRMS.Digger.TimeScale"),
-	TEXT("Versnelt de Diggers om te testen. Gebruik: OSRMS.Digger.TimeScale [1 tot 100]"),
+	TEXT("Speeds up the Diggers for testing. Usage: OSRMS.Digger.TimeScale [1 to 100]"),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			if (!World) { return; }
 			if (Args.Num() < 1)
 			{
-				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Geef een getal tussen 1 en 100."));
+				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Enter a number between 1 and 100."));
 				return;
 			}
 			const float Value = FMath::Clamp(float(FCString::Atod(*Args[0])), 1.0f, 100.0f);
 			AOSRMSDigManager* Manager = GetOrCreateManager(World);
 			if (!Manager) { return; }
 			Manager->SetTimeScale(Value);
-			UE_LOG(LogOSRMSVoxel, Log, TEXT("Tijdschaal: %.0fx."), Value);
+			UE_LOG(LogOSRMSVoxel, Log, TEXT("Time scale: %.0fx."), Value);
 		}));
 
 static FAutoConsoleCommandWithWorldAndArgs GOSRMSDiggerStatus(
 	TEXT("OSRMS.Digger.Status"),
-	TEXT("Toont de status van Diggers, taken en voorraad."),
+	TEXT("Shows the status of Diggers, tasks and stock."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			if (!World) { return; }
@@ -119,13 +119,13 @@ static FAutoConsoleCommandWithWorldAndArgs GOSRMSDiggerStatus(
 			}
 			else
 			{
-				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Geen Diggers actief. Gebruik OSRMS.Digger.Spawn."));
+				UE_LOG(LogOSRMSVoxel, Warning, TEXT("No Diggers active. Use OSRMS.Digger.Spawn."));
 			}
 		}));
 
 static FAutoConsoleCommandWithWorldAndArgs GOSRMSDiggerClear(
 	TEXT("OSRMS.Digger.Clear"),
-	TEXT("Verwijdert alle Diggers en de takenlijst. De gegraven gaten blijven bestaan."),
+	TEXT("Removes all Diggers and the task list. The dug holes remain."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			if (!World) { return; }
@@ -133,5 +133,5 @@ static FAutoConsoleCommandWithWorldAndArgs GOSRMSDiggerClear(
 			for (TActorIterator<AOSRMSDigger> It(World); It; ++It) { ToDestroy.Add(*It); }
 			for (TActorIterator<AOSRMSDigManager> It(World); It; ++It) { ToDestroy.Add(*It); }
 			for (AActor* Actor : ToDestroy) { Actor->Destroy(); }
-			UE_LOG(LogOSRMSVoxel, Log, TEXT("Diggers en takenlijst verwijderd."));
+			UE_LOG(LogOSRMSVoxel, Log, TEXT("Diggers and task list removed."));
 		}));

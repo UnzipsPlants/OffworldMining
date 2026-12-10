@@ -15,7 +15,7 @@ namespace
 			if (!Cached.IsValid() && !bWarned)
 			{
 				bWarned = true;
-				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Materiaal /Game/Starter-asteroid/Materials/M_FarShell niet gevonden; de schil gebruikt het standaardmateriaal."));
+				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Material /Game/Starter-asteroid/Materials/M_FarShell not found; the shell uses the default material."));
 			}
 		}
 		return Cached.Get();
@@ -61,6 +61,7 @@ void AOSRMSVoxelFarShell::Build(const FOSRMSVoxelWorld& World, int32 Segments)
 			const double Phi = 2.0 * UE_DOUBLE_PI * U;
 			const FVector Dir(FMath::Sin(Theta) * FMath::Cos(Phi), FMath::Sin(Theta) * FMath::Sin(Phi), FMath::Cos(Theta));
 
+			// The shell lies 4 m below the surface so it stays hidden behind the loaded chunks.
 			const double SurfaceR = World.GetSurfaceRadius(Dir);
 			Vertices.Add(Dir * ((SurfaceR - 4.0) * 100.0));
 			Dirs.Add(Dir);
@@ -102,7 +103,7 @@ void AOSRMSVoxelFarShell::Build(const FOSRMSVoxelWorld& World, int32 Segments)
 		}
 	}
 
-	// Normalen uit de driehoeken, zodat de bulten zichtbaar zijn in de belichting.
+	// Normals from the triangles, so the bumps are visible in the lighting.
 	Normals.SetNumZeroed(Vertices.Num());
 	for (int32 i = 0; i + 2 < Triangles.Num(); i += 3)
 	{
@@ -118,6 +119,7 @@ void AOSRMSVoxelFarShell::Build(const FOSRMSVoxelWorld& World, int32 Segments)
 	{
 		Normals[i] = Normals[i].GetSafeNormal(UE_SMALL_NUMBER, Dirs[i]);
 	}
+	// Merge the normals along the seam and use the radial direction at the poles.
 	for (int32 Lat = 0; Lat <= LatCount; ++Lat)
 	{
 		const int32 First = Lat * (LonCount + 1);
@@ -138,5 +140,5 @@ void AOSRMSVoxelFarShell::Build(const FOSRMSVoxelWorld& World, int32 Segments)
 	{
 		Mesh->SetMaterial(0, Material);
 	}
-	UE_LOG(LogOSRMSVoxel, Log, TEXT("Verre weergave gebouwd: %d segmenten, %d vlakken."), Segments, LonCount * LatCount);
+	UE_LOG(LogOSRMSVoxel, Log, TEXT("Far view built: %d segments, %d faces."), Segments, LonCount * LatCount);
 }

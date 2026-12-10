@@ -1,4 +1,4 @@
-// DEV-03 Startertestomgeving: startopstelling van raket, HIVE en startrobots.
+// DEV-03 Starter test environment: starter setup of rocket, HIVE and starter robots.
 
 #pragma once
 
@@ -11,12 +11,12 @@ class AOSRMSRobotPlaceholder;
 class USceneComponent;
 
 /**
- * Zet bij het starten van de testkaart (instelling TargetMap) de startopstelling neer:
- * - BP_Rocket wordt zo geplaatst dat de marker HIVE_Position samenvalt met de bestaande HIVE-placeholder in de kaart;
- * - een Digger- en een Builder-placeholder worden zichtbaar bij de marker RobotExit_Position geplaatst.
- * De bestaande HIVE-placeholder en de bestaande HIVE-camerapawn worden niet verplaatst of gewijzigd.
- * Alle paden, markernamen, offsets en schaal staan in Config/DefaultGame.ini.
- * Geen landing, boren of uitklappen (buiten DEV-03-scope volgens besluit van de projecteigenaar).
+ * When the test map starts (setting TargetMap), this places the starter setup:
+ * - BP_Rocket is placed so that the HIVE_Position marker coincides with the existing HIVE placeholder in the map;
+ * - a Digger and a Builder placeholder are placed visibly at the RobotExit_Position marker.
+ * The existing HIVE placeholder and the existing HIVE camera pawn are not moved or changed.
+ * All paths, marker names, offsets and scale are stored in Config/DefaultGame.ini.
+ * No landing, drilling or unfolding (outside DEV-03 scope, per the project owner's decision).
  */
 UCLASS(Config = Game)
 class OFFWORLDMINING_API UOSRMSStarterSetupSubsystem : public UWorldSubsystem
@@ -30,7 +30,7 @@ protected:
 	virtual bool DoesSupportWorldType(const EWorldType::Type WorldType) const override;
 
 private:
-	/** Lange pakketnaam van de kaart waarin de opstelling wordt gezet, bijv. /Game/Maps/L_Test_HIVE. */
+	/** Long package name of the map in which the setup is placed, e.g. /Game/Maps/L_Test_HIVE. */
 	UPROPERTY(Config)
 	FString TargetMap;
 
@@ -49,15 +49,15 @@ private:
 	UPROPERTY(Config)
 	FName ResourceInputMarkerName;
 
-	/** Offset in lokale ruimte van RobotExit_Position (cm). [Aanname] tijdelijke testwaarde. */
+	/** Offset in the local space of RobotExit_Position (cm). [Assumption] temporary test value. */
 	UPROPERTY(Config)
 	FVector DiggerOffset = FVector::ZeroVector;
 
-	/** Offset in lokale ruimte van RobotExit_Position (cm). [Aanname] tijdelijke testwaarde. */
+	/** Offset in the local space of RobotExit_Position (cm). [Assumption] temporary test value. */
 	UPROPERTY(Config)
 	FVector BuilderOffset = FVector::ZeroVector;
 
-	/** Schaal van de kubus-placeholders (1 = 1 x 1 x 1 m). [Aanname] tijdelijke testmaat. */
+	/** Scale of the cube placeholders (1 = 1 x 1 x 1 m). [Assumption] temporary test size. */
 	UPROPERTY(Config)
 	FVector RobotPlaceholderScale = FVector::OneVector;
 
