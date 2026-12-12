@@ -22,7 +22,7 @@ AOSRMSDigManager::AOSRMSDigManager()
 	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 }
 
-int32 AOSRMSDigManager::AddVolume(const FOSRMSBlockCoord& Min, const FIntVector& Size)
+int32 AOSRMSDigManager::AddVolume(const FOSRMSBlockCoord& Min, const FIntVector& Size, int32* OutProtectedSkipped)
 {
 	const FOSRMSVoxelWorld& World = OSRMSGetDebugVoxelWorld();
 	int32 Added = 0;
@@ -33,11 +33,20 @@ int32 AOSRMSDigManager::AddVolume(const FOSRMSBlockCoord& Min, const FIntVector&
 			for (int32 Z = Min.Z; Z < Min.Z + Size.Z; ++Z)
 			{
 				const FOSRMSBlockCoord Coord(X, Y, Z);
-				if (World.GetBlockState(Coord) == EOSRMSBlockState::Solid && !Pending.Contains(Coord))
+				if (World.GetBlockState(Coord) != EOSRMSBlockState::Solid || Pending.Contains(Coord))
 				{
-					Pending.Add(Coord);
-					++Added;
+					continue;
 				}
+				if (World.IsProtected(Coord))
+				{
+					if (OutProtectedSkipped)
+					{
+						++(*OutProtectedSkipped);
+					}
+					continue;
+				}
+				Pending.Add(Coord);
+				++Added;
 			}
 		}
 	}

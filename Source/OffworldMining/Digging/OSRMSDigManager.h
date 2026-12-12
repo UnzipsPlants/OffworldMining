@@ -17,7 +17,7 @@ public:
 	virtual bool ShouldTickIfViewportsOnly() const override { return true; }
 
 	// Adds all solid blocks in the area to the task list. Returns the number of newly added blocks.
-	int32 AddVolume(const FOSRMSBlockCoord& Min, const FIntVector& Size);
+	int32 AddVolume(const FOSRMSBlockCoord& Min, const FIntVector& Size, int32* OutProtectedSkipped = nullptr);
 	bool RequestTarget(const FVector& FromMeters, FOSRMSBlockCoord& OutBlock, FVector& OutStandMeters);
 	void ReleaseTarget(const FOSRMSBlockCoord& Block);
 	void OnBlockDug(const FOSRMSBlockCoord& Block);
@@ -30,6 +30,7 @@ public:
 	void SetTimeScale(float InTimeScale) { TimeScale = InTimeScale; }
 	float GetTimeScale() const { return TimeScale; }
 	FVector GetDropoffMeters() const { return DropoffMeters; }
+	void SetDropoffMeters(const FVector& InDropoffMeters) { DropoffMeters = InDropoffMeters; }
 	void LogStatus() const;
 
 private:
