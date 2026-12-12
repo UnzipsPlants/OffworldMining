@@ -50,7 +50,7 @@ namespace
 		return OSRMSAsteroidCentreWorldCm() + Meters * 100.0;
 	}
 
-	AOSRMSDigManager* FindOrSpawnManager(UWorld* World)
+	AOSRMSDigManager* StartZoneFindOrSpawnManager(UWorld* World)
 	{
 		for (TActorIterator<AOSRMSDigManager> It(World); It; ++It)
 		{
@@ -188,7 +188,7 @@ bool AOSRMSStartZone::Place()
 	}
 
 	// The real Digger, delivering to the front of the HIVE.
-	AOSRMSDigManager* Manager = FindOrSpawnManager(World);
+	AOSRMSDigManager* Manager = StartZoneFindOrSpawnManager(World);
 	AOSRMSDigger* Digger = World->SpawnActor<AOSRMSDigger>(FVector::ZeroVector, FRotator::ZeroRotator, Params);
 	if (Manager && Digger)
 	{
