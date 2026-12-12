@@ -623,6 +623,10 @@ bool FOSRMSVoxelWorld::RemoveBlock(const FOSRMSBlockCoord& Coord)
 	{
 		return false;
 	}
+	if (IsProtected(Coord))
+	{
+		return false;
+	}
 
 	using namespace OSRMSVoxelConstants;
 	FOSRMSChunkEdits& Edits = EditChunks.FindOrAdd(FOSRMSChunkCoord::FromBlock(Coord));
@@ -645,7 +649,6 @@ bool FOSRMSVoxelWorld::RemoveBlock(const FOSRMSBlockCoord& Coord)
 	}
 	return true;
 }
-
 bool FOSRMSVoxelWorld::HasEditsNear(const FOSRMSChunkCoord& Chunk) const
 {
 	for (int32 Dx = -1; Dx <= 1; ++Dx)
@@ -863,4 +866,35 @@ double FOSRMSVoxelWorld::GetSurfaceField(const FOSRMSBlockCoord& Coord) const
 	const double R = (ShapeAmplitude > 0.0) ? SurfaceRadiusAt(Cx, Cy, Cz) : RadiusMeters;
 	const double Depth = R - Dist;
 	return 0.5 + 0.5 * FMath::Clamp(Depth, -1.0, 1.0);
+}
+
+void FOSRMSVoxelWorld::AddProtectedBox(const FOSRMSProtectedBox& Box)
+{
+	ProtectedBoxes.Add(Box);
+}
+
+void FOSRMSVoxelWorld::ClearProtectedBoxes()
+{
+	ProtectedBoxes.Reset();
+}
+
+bool FOSRMSVoxelWorld::IsProtected(const FOSRMSBlockCoord& Coord) const
+{
+	if (ProtectedBoxes.Num() == 0)
+	{
+		return false;
+	}
+
+	const FVector P(double(Coord.X) + 0.5, double(Coord.Y) + 0.5, double(Coord.Z) + 0.5);
+	for (const FOSRMSProtectedBox& Box : ProtectedBoxes)
+	{
+		const FVector D = P - Box.Centre;
+		if (FMath::Abs(FVector::DotProduct(D, Box.AxisX)) <= Box.HalfExtents.X
+			&& FMath::Abs(FVector::DotProduct(D, Box.AxisY)) <= Box.HalfExtents.Y
+			&& FMath::Abs(FVector::DotProduct(D, Box.AxisZ)) <= Box.HalfExtents.Z)
+		{
+			return true;
+		}
+	}
+	return false;
 }

@@ -163,6 +163,17 @@ struct FOSRMSChunkEdits
 	bool bAllRemoved = false;
 };
 
+// An oriented box in which blocks may not be removed (for example under the HIVE).
+// All values are in meters from the asteroid centre; the axes must be unit vectors.
+struct FOSRMSProtectedBox
+{
+	FVector Centre = FVector::ZeroVector;
+	FVector AxisX = FVector(1.0, 0.0, 0.0);
+	FVector AxisY = FVector(0.0, 1.0, 0.0);
+	FVector AxisZ = FVector(0.0, 0.0, 1.0);
+	FVector HalfExtents = FVector::ZeroVector;
+};
+
 class FOSRMSVoxelWorld
 {
 public:
@@ -175,6 +186,12 @@ public:
 	EOSRMSBlockState GetBlockState(const FOSRMSBlockCoord& Coord) const;
 	FOSRMSBlockComposition GetComposition(const FOSRMSBlockCoord& Coord) const;
 	bool RemoveBlock(const FOSRMSBlockCoord& Coord);
+
+	// Protected boxes: blocks inside cannot be removed. Used for the area under and around the HIVE.
+	void AddProtectedBox(const FOSRMSProtectedBox& Box);
+	void ClearProtectedBoxes();
+	bool IsProtected(const FOSRMSBlockCoord& Coord) const;
+	int32 GetProtectedBoxCount() const { return ProtectedBoxes.Num(); }
 
 	EOSRMSChunkClass ClassifyChunk(const FOSRMSChunkCoord& Chunk) const;
 
@@ -211,6 +228,7 @@ private:
 	int32 EditVersion = 0;
 	TArray<float> ShapeTable;
 	TMap<FOSRMSChunkCoord, FOSRMSChunkEdits> EditChunks;
+	TArray<FOSRMSProtectedBox> ProtectedBoxes;
 };
 
 FOSRMSVoxelWorld& OSRMSGetDebugVoxelWorld();

@@ -85,8 +85,9 @@ static FAutoConsoleCommandWithWorldAndArgs GOSRMSDiggerDig(
 			}
 			AOSRMSDigManager* Manager = GetOrCreateManager(World);
 			if (!Manager) { return; }
-			const int32 Added = Manager->AddVolume(FOSRMSBlockCoord(Mx, My, Mz), FIntVector(Sx, Sy, Sz));
-			UE_LOG(LogOSRMSVoxel, Log, TEXT("%d solid blocks added to the task list."), Added);
+			int32 Skipped = 0;
+			const int32 Added = Manager->AddVolume(FOSRMSBlockCoord(Mx, My, Mz), FIntVector(Sx, Sy, Sz), &Skipped);
+			UE_LOG(LogOSRMSVoxel, Log, TEXT("%d solid blocks added to the task list (%d protected blocks skipped)."), Added, Skipped);
 		}));
 
 static FAutoConsoleCommandWithWorldAndArgs GOSRMSDiggerTimeScale(
