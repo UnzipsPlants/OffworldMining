@@ -9,11 +9,23 @@ namespace
 		return int32((((V + (V >> 4)) & 0x0F0F0F0Fu) * 0x01010101u) >> 24);
 	}
 
-	int32 BitIndex(const FOSRMSBlockCoord& Coord)
+	int64 ISqrt(int64 V)
 	{
-		using namespace OSRMSVoxelConstants;
-		return (Coord.X & ChunkMask) | ((Coord.Y & ChunkMask) << ChunkShift) | ((Coord.Z & ChunkMask) << (2 * ChunkShift));
+		if (V <= 0)
+		{
+			return 0;
+		}
+		int64 R = int64(FMath::Sqrt(double(V)));
+		while (R * R > V) { --R; }
+		while ((R + 1) * (R + 1) <= V) { ++R; }
+		return R;
 	}
+}
+
+int32 FOSRMSKnowledge::BlockBitIndex(const FOSRMSBlockCoord& Coord)
+{
+	using namespace OSRMSVoxelConstants;
+	return (Coord.X & ChunkMask) | ((Coord.Y & ChunkMask) << ChunkShift) | ((Coord.Z & ChunkMask) << (2 * ChunkShift));
 }
 
 bool FOSRMSKnowledge::IsKnown(const FOSRMSBlockCoord& Coord) const
@@ -23,7 +35,7 @@ bool FOSRMSKnowledge::IsKnown(const FOSRMSBlockCoord& Coord) const
 	{
 		return false;
 	}
-	const int32 Index = BitIndex(Coord);
+	const int32 Index = BlockBitIndex(Coord);
 	return ((*Bits)[Index >> 5] & (1u << (Index & 31))) != 0;
 }
 
@@ -39,11 +51,19 @@ bool FOSRMSKnowledge::TryGetComposition(const FOSRMSVoxelWorld& World, const FOS
 
 int64 FOSRMSKnowledge::ScanSphere(const FOSRMSVoxelWorld& World, const FOSRMSBlockCoord& Centre, double RadiusMeters)
 {
+	return ScanShell(World, Centre, -1.0, RadiusMeters);
+}
+
+int64 FOSRMSKnowledge::ScanShell(const FOSRMSVoxelWorld& World, const FOSRMSBlockCoord& Centre, double InnerRadiusMeters, double OuterRadiusMeters)
+{
 	using namespace OSRMSVoxelConstants;
 
-	const double Radius = FMath::Max(RadiusMeters, 0.0);
-	const int32 Reach = FMath::CeilToInt(Radius);
-	const int64 R2 = int64(Radius * Radius);
+	const double Outer = FMath::Max(OuterRadiusMeters, 0.0);
+	const bool bHasInner = InnerRadiusMeters >= 0.0;
+	const double Inner = bHasInner ? FMath::Min(InnerRadiusMeters, Outer) : 0.0;
+	const int32 Reach = FMath::CeilToInt(Outer);
+	const int64 R2 = int64(Outer * Outer);
+	const int64 I2 = bHasInner ? int64(Inner * Inner) : -1;
 	const int32 C[3] = { Centre.X, Centre.Y, Centre.Z };
 
 	const FOSRMSChunkCoord MinChunk = FOSRMSChunkCoord::FromBlock(FOSRMSBlockCoord(Centre.X - Reach, Centre.Y - Reach, Centre.Z - Reach));
@@ -77,6 +97,10 @@ int64 FOSRMSKnowledge::ScanSphere(const FOSRMSVoxelWorld& World, const FOSRMSBlo
 				{
 					continue;
 				}
+				if (bHasInner && Far2 <= I2)
+				{
+					continue;
+				}
 
 				const EOSRMSChunkClass ChunkClass = World.ClassifyChunk(Chunk);
 				if (ChunkClass == EOSRMSChunkClass::Empty)
@@ -93,7 +117,8 @@ int64 FOSRMSKnowledge::ScanSphere(const FOSRMSVoxelWorld& World, const FOSRMSBlo
 						Bits.SetNumZeroed(WordsPerChunk);
 					}
 
-					if (ChunkClass == EOSRMSChunkClass::Solid && Far2 <= R2)
+					const bool bWholeChunk = ChunkClass == EOSRMSChunkClass::Solid && Far2 <= R2 && (!bHasInner || Near2 > I2);
+					if (bWholeChunk)
 					{
 						int32 Already = 0;
 						for (const uint32 W : Bits) { Already += PopCount32(W); }
@@ -105,27 +130,55 @@ int64 FOSRMSKnowledge::ScanSphere(const FOSRMSVoxelWorld& World, const FOSRMSBlo
 						for (int32 Lz = 0; Lz < ChunkSize; ++Lz)
 						{
 							const int64 Dz = int64(Min.Z + Lz) - Centre.Z;
-							if (Dz * Dz > R2) { continue; }
+							const int64 DzSq = Dz * Dz;
+							if (DzSq > R2) { continue; }
 							for (int32 Ly = 0; Ly < ChunkSize; ++Ly)
 							{
 								const int64 Dy = int64(Min.Y + Ly) - Centre.Y;
-								if (Dz * Dz + Dy * Dy > R2) { continue; }
-								for (int32 Lx = 0; Lx < ChunkSize; ++Lx)
+								const int64 Rest = R2 - DzSq - Dy * Dy;
+								if (Rest < 0) { continue; }
+								const int64 OuterX = ISqrt(Rest);
+
+								int64 SegLo[2] = { 0, 0 };
+								int64 SegHi[2] = { 0, 0 };
+								int32 SegCount = 0;
+								const int64 RestInner = (I2 >= 0) ? (I2 - DzSq - Dy * Dy) : -1;
+								if (RestInner >= 0)
 								{
-									const int64 Dx = int64(Min.X + Lx) - Centre.X;
-									if (Dz * Dz + Dy * Dy + Dx * Dx > R2) { continue; }
-									if (ChunkClass == EOSRMSChunkClass::Mixed
-										&& World.GetBlockState(FOSRMSBlockCoord(Min.X + Lx, Min.Y + Ly, Min.Z + Lz)) != EOSRMSBlockState::Solid)
+									const int64 InnerX = ISqrt(RestInner);
+									SegLo[0] = int64(Centre.X) - OuterX;
+									SegHi[0] = int64(Centre.X) - InnerX - 1;
+									SegLo[1] = int64(Centre.X) + InnerX + 1;
+									SegHi[1] = int64(Centre.X) + OuterX;
+									SegCount = 2;
+								}
+								else
+								{
+									SegLo[0] = int64(Centre.X) - OuterX;
+									SegHi[0] = int64(Centre.X) + OuterX;
+									SegCount = 1;
+								}
+
+								for (int32 Seg = 0; Seg < SegCount; ++Seg)
+								{
+									const int64 From = FMath::Max<int64>(SegLo[Seg], int64(Min.X));
+									const int64 To = FMath::Min<int64>(SegHi[Seg], int64(Min.X) + ChunkSize - 1);
+									for (int64 X = From; X <= To; ++X)
 									{
-										continue;
-									}
-									const int32 Index = Lx | (Ly << ChunkShift) | (Lz << (2 * ChunkShift));
-									uint32& Word = Bits[Index >> 5];
-									const uint32 Mask = 1u << (Index & 31);
-									if (!(Word & Mask))
-									{
-										Word |= Mask;
-										++ChunkNew;
+										const int32 Lx = int32(X - Min.X);
+										if (ChunkClass == EOSRMSChunkClass::Mixed
+											&& World.GetBlockState(FOSRMSBlockCoord(int32(X), Min.Y + Ly, Min.Z + Lz)) != EOSRMSBlockState::Solid)
+										{
+											continue;
+										}
+										const int32 Index = Lx | (Ly << ChunkShift) | (Lz << (2 * ChunkShift));
+										uint32& Word = Bits[Index >> 5];
+										const uint32 Mask = 1u << (Index & 31);
+										if (!(Word & Mask))
+										{
+											Word |= Mask;
+											++ChunkNew;
+										}
 									}
 								}
 							}
@@ -142,6 +195,10 @@ int64 FOSRMSKnowledge::ScanSphere(const FOSRMSVoxelWorld& World, const FOSRMSBlo
 			}
 		}
 	}
+	if (NewlyKnown > 0)
+	{
+		++Version;
+	}
 	return NewlyKnown;
 }
 
@@ -149,6 +206,7 @@ void FOSRMSKnowledge::Clear()
 {
 	Chunks.Empty();
 	KnownCount = 0;
+	++Version;
 }
 
 SIZE_T FOSRMSKnowledge::GetMemoryBytes() const

@@ -122,6 +122,18 @@ static FAutoConsoleCommand GOSRMSKnowTest(
 			Check(Know.IsKnown(Far), TEXT("A larger scan also makes the 30 m block known"));
 			Check(Know.GetKnownCount() == Know.RecountKnown(), TEXT("The count still matches after the second scan"));
 			Know.Clear();
+
+			{
+				FOSRMSKnowledge SphereKnow;
+				FOSRMSKnowledge ShellKnow;
+				SphereKnow.ScanSphere(World, Top, 40.0);
+				ShellKnow.ScanShell(World, Top, -1.0, 13.0);
+				ShellKnow.ScanShell(World, Top, 13.0, 27.0);
+				ShellKnow.ScanShell(World, Top, 27.0, 40.0);
+				Check(SphereKnow.GetKnownCount() == ShellKnow.GetKnownCount() && ShellKnow.GetKnownCount() == ShellKnow.RecountKnown(),
+					TEXT("Three successive shells give the same blocks as one sphere"));
+			}
+
 			Check(Know.GetKnownCount() == 0 && Know.GetChunkCount() == 0 && !Know.IsKnown(Near), TEXT("Clear forgets everything"));
 			UE_LOG(LogOSRMSVoxel, Log, TEXT("Test finished: %d passed, %d failed"), Passed, Failed);
 		}));
