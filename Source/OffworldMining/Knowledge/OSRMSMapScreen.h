@@ -7,6 +7,36 @@
 #include "OSRMSVoxelWorld.h"
 #include "OSRMSMapScreen.generated.h"
 
+struct FOSRMSMapTileKey
+{
+	int32 Z = 0;
+	int32 Level = 0;
+	int32 Tx = 0;
+	int32 Ty = 0;
+
+	bool operator==(const FOSRMSMapTileKey& Other) const
+	{
+		return Z == Other.Z && Level == Other.Level && Tx == Other.Tx && Ty == Other.Ty;
+	}
+};
+
+FORCEINLINE uint32 GetTypeHash(const FOSRMSMapTileKey& Key)
+{
+	return HashCombine(HashCombine(HashCombine(::GetTypeHash(Key.Z), ::GetTypeHash(Key.Level)), ::GetTypeHash(Key.Tx)), ::GetTypeHash(Key.Ty));
+}
+
+// One tile of the map cache: 128 x 128 cells of one layer at one zoom level.
+struct FOSRMSMapTile
+{
+	TArray<uint8> State;
+	TArray<FColor> Colour;
+	TArray<uint8> Resource;
+	int32 ValidRows = 0;
+	int32 RebuildRow = 0;
+	int32 EditVersion = -1;
+	uint64 LastUsedFrame = 0;
+};
+
 class AOSRMSScanOverview;
 class APlayerController;
 class SImage;
@@ -36,12 +66,17 @@ public:
 private:
 	FReply OnScanClicked();
 	FReply OnBackClicked();
+	FReply OnResourceClicked(int32 ResourceIndex);
 	void BuildWidgets();
 	void StartPulse();
 	void UpdatePulse(float DeltaSeconds);
-	void UpdateInput(APlayerController& PlayerController);
+	void UpdateInput(APlayerController& PlayerController, float DeltaSeconds);
 	void UpdateCache(double BudgetSeconds);
 	void RenderMap();
+	bool ResizeMap(int32 NewWidth, int32 NewHeight);
+	void UpdateMapSize();
+	void BuildAsteroidBase();
+	void RenderAsteroidMap();
 	void UpdateInfoText();
 
 	bool bOpen = false;
@@ -51,16 +86,18 @@ private:
 	FOSRMSBlockCoord HiveBlock;
 	int32 TopZ = 4999;
 	int32 DepthBlocks = 0;
+	int32 FilterResource = -1;
+	int32 MaxDepthBlocks = 250;
 	double CenterX = 0.0;
 	double CenterY = 0.0;
 	double PixelsPerMeter = 2.0;
 
-	TArray<FColor> CacheColour;
-	TArray<uint8> CacheState;
-	int32 CacheZ = MIN_int32;
-	int32 CacheEditVersion = -1;
-	int32 CacheBuiltRows = 0;
-	int32 RebuildRow = 0;
+	TMap<FOSRMSMapTileKey, FOSRMSMapTile> Tiles;
+	TArray<FOSRMSMapTileKey> PendingTiles;
+	int32 CurrentLevel = 0;
+	int32 CurrentZ = 0;
+	int32 MapBoundBlocks = 5200;
+	uint64 FrameCounter = 0;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UTexture2D> MapTexture;
@@ -68,6 +105,14 @@ private:
 	FSlateBrush MapBrush;
 	bool bMapDirty = true;
 	int32 LastKnownVersion = -1;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UTexture2D> AsteroidTexture;
+	TArray<FColor> AsteroidPixels;
+	TArray<FColor> AsteroidBase;
+	TArray<double> AsteroidOutlineRadius;
+	FSlateBrush AsteroidBrush;
+	double AsteroidPixelsPerMeter = 0.0;
 
 	bool bHover = false;
 	FOSRMSBlockCoord HoverBlock;
