@@ -7,8 +7,15 @@
 #include "OSRMSVoxelWorld.h"
 #include "OSRMSMapScreen.generated.h"
 
+enum class EOSRMSMapView : uint8
+{
+	TopDown,
+	Side
+};
+
 struct FOSRMSMapTileKey
 {
+	int32 Axis = 0;
 	int32 Z = 0;
 	int32 Level = 0;
 	int32 Tx = 0;
@@ -16,13 +23,13 @@ struct FOSRMSMapTileKey
 
 	bool operator==(const FOSRMSMapTileKey& Other) const
 	{
-		return Z == Other.Z && Level == Other.Level && Tx == Other.Tx && Ty == Other.Ty;
+		return Axis == Other.Axis && Z == Other.Z && Level == Other.Level && Tx == Other.Tx && Ty == Other.Ty;
 	}
 };
 
 FORCEINLINE uint32 GetTypeHash(const FOSRMSMapTileKey& Key)
 {
-	return HashCombine(HashCombine(HashCombine(::GetTypeHash(Key.Z), ::GetTypeHash(Key.Level)), ::GetTypeHash(Key.Tx)), ::GetTypeHash(Key.Ty));
+	return HashCombine(HashCombine(HashCombine(HashCombine(::GetTypeHash(Key.Axis), ::GetTypeHash(Key.Z)), ::GetTypeHash(Key.Level)), ::GetTypeHash(Key.Tx)), ::GetTypeHash(Key.Ty));
 }
 
 // One tile of the map cache: 128 x 128 cells of one layer at one zoom level.
@@ -67,6 +74,13 @@ private:
 	FReply OnScanClicked();
 	FReply OnBackClicked();
 	FReply OnResourceClicked(int32 ResourceIndex);
+	FReply OnTopViewClicked();
+	FReply OnSideViewClicked();
+	void SetViewMode(EOSRMSMapView NewMode);
+	void ToggleSideAxis();
+	void RenderCells(int32 Axis, int32 Plane, double RowCentre, double ColCentre);
+	void RenderSideView();
+	void UploadMapPixels();
 	void BuildWidgets();
 	void StartPulse();
 	void UpdatePulse(float DeltaSeconds);
@@ -89,6 +103,11 @@ private:
 	int32 TopZ = 4999;
 	int32 DepthBlocks = 0;
 	int32 FilterResource = -1;
+	EOSRMSMapView ViewMode = EOSRMSMapView::TopDown;
+	int32 SideAxis = 1;
+	int32 SidePlane = 0;
+	double SideCenterH = 0.0;
+	double SideCenterZ = 0.0;
 	int32 MaxDepthBlocks = 250;
 	double CenterX = 0.0;
 	double CenterY = 0.0;
