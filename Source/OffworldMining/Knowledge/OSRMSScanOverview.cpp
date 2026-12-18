@@ -144,7 +144,7 @@ bool AOSRMSScanOverview::Activate()
 						]
 				]
 		];
-	Container = SNew(SWeakWidget).PossiblyNullContent(Root);
+	Container = Root;
 	GEngine->GameViewport->AddViewportWidgetContent(Container.ToSharedRef(), 10);
 
 	bActive = true;
