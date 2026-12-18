@@ -23,6 +23,9 @@
 #include "Widgets/Text/STextBlock.h"
 #include "Widgets/Layout/SSpacer.h"
 #include "Widgets/Layout/SWidgetSwitcher.h"
+#include "Materials/MaterialInterface.h"
+#include "UObject/UObjectGlobals.h"
+#include "Widgets/SOverlay.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogOSRMSMapScreen, Log, All);
 
@@ -43,7 +46,9 @@ namespace
 	constexpr int32 AsteroidOutlineSamples = 720;
 
 	const FColor ColOutside(8, 10, 14);
-	const FColor ColAir(14, 20, 28);
+	const FColor ColAir(14, 20, 28, 0);
+	const FLinearColor StarTint(0.7f, 0.78f, 0.9f, 1.0f);
+	const TCHAR* const StarMaterialPath = TEXT("/Game/Starter-asteroid/Materials/M_StarSky.M_StarSky");
 	const FColor ColRemoved(34, 26, 20);
 	const FColor ColPending(40, 46, 54);
 	const FColor ColUnknownA(62, 70, 80);
@@ -123,6 +128,7 @@ namespace
 		P.R = uint8(FMath::Clamp(FMath::RoundToInt(float(P.R) + (float(C.R) - float(P.R)) * Alpha), 0, 255));
 		P.G = uint8(FMath::Clamp(FMath::RoundToInt(float(P.G) + (float(C.G) - float(P.G)) * Alpha), 0, 255));
 		P.B = uint8(FMath::Clamp(FMath::RoundToInt(float(P.B) + (float(C.B) - float(P.B)) * Alpha), 0, 255));
+		P.A = uint8(FMath::Max<int32>(P.A, FMath::RoundToInt(Alpha * 255.0f)));
 	}
 
 	void FillRect(TArray<FColor>& Pixels, int32 X0, int32 Y0, int32 X1, int32 Y1, const FColor& C, float Alpha)
@@ -371,6 +377,7 @@ bool AOSRMSMapScreen::Open(AOSRMSScanOverview* InOverview)
 	FilterResource = -1;
 	MaxDepthBlocks = FMath::Max(0, TopZ + FMath::CeilToInt(Voxel.GetMaxSurfaceRadius()));
 
+	LoadStarTexture();
 	if (!ResizeMap(GMapWidth, GMapHeight))
 	{
 		return false;
@@ -396,6 +403,7 @@ bool AOSRMSMapScreen::Open(AOSRMSScanOverview* InOverview)
 	LastKnownVersion = -1;
 	bOpen = true;
 	UE_LOG(LogOSRMSMapScreen, Log, TEXT("Map screen opened. Right mouse drag = pan, Ctrl + scroll = zoom, scroll = depth (Shift = 10), Backspace = back."));
+	UpdateStarRegion();
 	return true;
 }
 
@@ -442,6 +450,49 @@ FReply AOSRMSMapScreen::OnBackClicked()
 {
 	Close();
 	return FReply::Handled();
+}
+
+void AOSRMSMapScreen::LoadStarTexture()
+{
+	if (StarTexture)
+	{
+		return;
+	}
+	UMaterialInterface* Material = LoadObject<UMaterialInterface>(nullptr, StarMaterialPath, nullptr, LOAD_NoWarn);
+	if (!Material)
+	{
+		UE_LOG(LogOSRMSMapScreen, Warning, TEXT("Star material %s not found; the map has no star background."), StarMaterialPath);
+		return;
+	}
+	TArray<UTexture*> Textures;
+	Material->GetUsedTextures(Textures);
+	for (UTexture* Texture : Textures)
+	{
+		if (UTexture2D* Texture2D = Cast<UTexture2D>(Texture))
+		{
+			StarTexture = Texture2D;
+			break;
+		}
+	}
+	if (!StarTexture)
+	{
+		UE_LOG(LogOSRMSMapScreen, Warning, TEXT("No texture found in %s; the map has no star background."), StarMaterialPath);
+		return;
+	}
+	StarBrush.SetResourceObject(StarTexture);
+	StarBrush.DrawAs = ESlateBrushDrawType::Image;
+	UE_LOG(LogOSRMSMapScreen, Log, TEXT("Star texture for the map: %s"), *StarTexture->GetName());
+}
+
+// Shows a quarter of the panorama, with the aspect ratio of the map (the panorama is 2:1).
+void AOSRMSMapScreen::UpdateStarRegion()
+{
+	const float AspectHeightOverWidth = float(GMapHeight) / float(FMath::Max(GMapWidth, 1));
+	const float RegionWidth = 0.25f;
+	const float RegionHeight = FMath::Clamp(RegionWidth * 2.0f * AspectHeightOverWidth, 0.05f, 0.95f);
+	const float U0 = 0.30f;
+	const float V0 = 0.5f - RegionHeight * 0.5f;
+	StarBrush.SetUVRegion(FBox2f(FVector2f(U0, V0), FVector2f(U0 + RegionWidth, V0 + RegionHeight)));
 }
 
 FReply AOSRMSMapScreen::OnResourceClicked(int32 ResourceIndex)
@@ -510,7 +561,7 @@ void AOSRMSMapScreen::BuildWidgets()
 	AddSymbol(ColRockKnown, TEXT("Known rock"));
 	AddSymbol(ColFilteredOut, TEXT("Known, filtered out"));
 	AddSymbol(ColRemoved, TEXT("Dug out"));
-	AddSymbol(ColAir, TEXT("Outside (space)"));
+	AddSymbol(FColor(14, 20, 28), TEXT("Outside (space)"));
 	AddSymbol(ColSurface, TEXT("Surface edge"));
 	AddSymbol(ColRing, TEXT("Scan range"));
 	AddSymbol(ColHive, TEXT("HIVE"));
@@ -558,7 +609,15 @@ void AOSRMSMapScreen::BuildWidgets()
 			SNew(SVerticalBox)
 				+ SVerticalBox::Slot().FillHeight(1.0f)
 				[
-					SAssignNew(MapImage, SImage).Image(&MapBrush)
+					SNew(SOverlay)
+						+ SOverlay::Slot()
+						[
+							SNew(SImage).Image(&StarBrush).ColorAndOpacity(StarTint)
+						]
+						+ SOverlay::Slot()
+						[
+							SAssignNew(MapImage, SImage).Image(&MapBrush)
+						]
 				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 10.0f, 0.0f, 0.0f)
 				[

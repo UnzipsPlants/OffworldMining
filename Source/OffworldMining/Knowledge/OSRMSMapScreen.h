@@ -78,6 +78,8 @@ private:
 	void BuildAsteroidBase();
 	void RenderAsteroidMap();
 	void UpdateInfoText();
+	void LoadStarTexture();
+	void UpdateStarRegion();
 
 	bool bOpen = false;
 	TWeakObjectPtr<AOSRMSScanOverview> Overview;
@@ -103,6 +105,9 @@ private:
 	TObjectPtr<UTexture2D> MapTexture;
 	TArray<FColor> Pixels;
 	FSlateBrush MapBrush;
+	UPROPERTY(Transient)
+	TObjectPtr<UTexture2D> StarTexture;
+	FSlateBrush StarBrush;
 	bool bMapDirty = true;
 	int32 LastKnownVersion = -1;
 
