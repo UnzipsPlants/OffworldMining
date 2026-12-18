@@ -23,6 +23,9 @@
 #include "Widgets/Text/STextBlock.h"
 #include "Widgets/Layout/SSpacer.h"
 #include "Widgets/Layout/SWidgetSwitcher.h"
+#include "Materials/MaterialInterface.h"
+#include "UObject/UObjectGlobals.h"
+#include "Widgets/SOverlay.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogOSRMSMapScreen, Log, All);
 
@@ -43,7 +46,9 @@ namespace
 	constexpr int32 AsteroidOutlineSamples = 720;
 
 	const FColor ColOutside(8, 10, 14);
-	const FColor ColAir(14, 20, 28);
+	const FColor ColAir(14, 20, 28, 0);
+	const FLinearColor StarTint(0.7f, 0.78f, 0.9f, 1.0f);
+	const TCHAR* const StarMaterialPath = TEXT("/Game/Starter-asteroid/Materials/M_StarSky.M_StarSky");
 	const FColor ColRemoved(34, 26, 20);
 	const FColor ColPending(40, 46, 54);
 	const FColor ColUnknownA(62, 70, 80);
@@ -123,6 +128,7 @@ namespace
 		P.R = uint8(FMath::Clamp(FMath::RoundToInt(float(P.R) + (float(C.R) - float(P.R)) * Alpha), 0, 255));
 		P.G = uint8(FMath::Clamp(FMath::RoundToInt(float(P.G) + (float(C.G) - float(P.G)) * Alpha), 0, 255));
 		P.B = uint8(FMath::Clamp(FMath::RoundToInt(float(P.B) + (float(C.B) - float(P.B)) * Alpha), 0, 255));
+		P.A = uint8(FMath::Max<int32>(P.A, FMath::RoundToInt(Alpha * 255.0f)));
 	}
 
 	void FillRect(TArray<FColor>& Pixels, int32 X0, int32 Y0, int32 X1, int32 Y1, const FColor& C, float Alpha)
@@ -167,6 +173,22 @@ namespace
 		return 5000.0;
 	}
 
+	// Block for a cell of the map: Row is the vertical axis of the map, Col the horizontal axis.
+	// Axis 0: top view (Row = X, Col = Y, Plane = Z). Axis 1: north-south section (Row = Z, Col = X, Plane = Y).
+	// Axis 2: east-west section (Row = Z, Col = Y, Plane = X).
+	FOSRMSBlockCoord MapCellBlock(int32 Axis, int32 Plane, int32 Row, int32 Col)
+	{
+		if (Axis == 1)
+		{
+			return FOSRMSBlockCoord(Col, Plane, Row);
+		}
+		if (Axis == 2)
+		{
+			return FOSRMSBlockCoord(Plane, Col, Row);
+		}
+		return FOSRMSBlockCoord(Row, Col, Plane);
+	}
+
 	// 3 x 5 pixel glyphs; bit 4 is the left column.
 	const uint8* MapGlyph(TCHAR C)
 	{
@@ -182,6 +204,8 @@ namespace
 		static const uint8 GE[5] = { 7, 4, 6, 4, 7 };
 		static const uint8 GS[5] = { 3, 4, 2, 1, 6 };
 		static const uint8 GW[5] = { 5, 5, 7, 7, 5 };
+		static const uint8 GD[5] = { 6, 5, 5, 5, 6 };
+		static const uint8 GU[5] = { 5, 5, 5, 5, 7 };
 		if (C >= TEXT('0') && C <= TEXT('9'))
 		{
 			return Digits[C - TEXT('0')];
@@ -195,6 +219,8 @@ namespace
 		case TEXT('E'): return GE;
 		case TEXT('S'): return GS;
 		case TEXT('W'): return GW;
+		case TEXT('D'): return GD;
+		case TEXT('U'): return GU;
 		default: return nullptr;
 		}
 	}
@@ -261,6 +287,23 @@ namespace
 		DrawMapText(Pixels, Cx - 3, Cy + 38, TEXT("S"), FColor::White, 2);
 		DrawMapText(Pixels, Cx + 36, Cy - 5, TEXT("E"), FColor::White, 2);
 		DrawMapText(Pixels, Cx - 42, Cy - 5, TEXT("W"), FColor::White, 2);
+	}
+
+	void DrawSideCompass(TArray<FColor>& Pixels, TCHAR LeftLetter, TCHAR RightLetter)
+	{
+		const int32 Cx = GMapWidth - 64;
+		const int32 Cy = 44;
+		FillRect(Pixels, Cx - 52, Cy - 36, Cx + 52, Cy + 36, FColor(4, 6, 10), 0.6f);
+		FillRect(Pixels, Cx - 32, Cy, Cx + 32, Cy, FColor::White, 0.9f);
+		FillRect(Pixels, Cx, Cy - 22, Cx, Cy + 22, FColor::White, 0.9f);
+		for (int32 i = 0; i < 6; ++i)
+		{
+			FillRect(Pixels, Cx + 32 - i, Cy - i, Cx + 32 - i, Cy + i, FColor(255, 80, 60), 1.0f);
+		}
+		DrawMapText(Pixels, Cx - 46, Cy - 5, FString::Chr(LeftLetter), FColor::White, 2);
+		DrawMapText(Pixels, Cx + 40, Cy - 5, FString::Chr(RightLetter), FColor::White, 2);
+		DrawMapText(Pixels, Cx - 3, Cy - 34, TEXT("U"), FColor::White, 2);
+		DrawMapText(Pixels, Cx - 3, Cy + 24, TEXT("D"), FColor::White, 2);
 	}
 
 	void DrawScaleBar(TArray<FColor>& Pixels, double Ppm)
@@ -369,8 +412,11 @@ bool AOSRMSMapScreen::Open(AOSRMSScanOverview* InOverview)
 	CurrentLevel = 0;
 	MapBoundBlocks = FMath::CeilToInt(Voxel.GetMaxSurfaceRadius()) + 2;
 	FilterResource = -1;
+	ViewMode = EOSRMSMapView::TopDown;
+	SideAxis = 1;
 	MaxDepthBlocks = FMath::Max(0, TopZ + FMath::CeilToInt(Voxel.GetMaxSurfaceRadius()));
 
+	LoadStarTexture();
 	if (!ResizeMap(GMapWidth, GMapHeight))
 	{
 		return false;
@@ -396,6 +442,7 @@ bool AOSRMSMapScreen::Open(AOSRMSScanOverview* InOverview)
 	LastKnownVersion = -1;
 	bOpen = true;
 	UE_LOG(LogOSRMSMapScreen, Log, TEXT("Map screen opened. Right mouse drag = pan, Ctrl + scroll = zoom, scroll = depth (Shift = 10), Backspace = back."));
+	UpdateStarRegion();
 	return true;
 }
 
@@ -442,6 +489,114 @@ FReply AOSRMSMapScreen::OnBackClicked()
 {
 	Close();
 	return FReply::Handled();
+}
+
+void AOSRMSMapScreen::LoadStarTexture()
+{
+	if (StarTexture)
+	{
+		return;
+	}
+	UMaterialInterface* Material = LoadObject<UMaterialInterface>(nullptr, StarMaterialPath, nullptr, LOAD_NoWarn);
+	if (!Material)
+	{
+		UE_LOG(LogOSRMSMapScreen, Warning, TEXT("Star material %s not found; the map has no star background."), StarMaterialPath);
+		return;
+	}
+	TArray<UTexture*> Textures;
+	Material->GetUsedTextures(Textures);
+	for (UTexture* Texture : Textures)
+	{
+		if (UTexture2D* Texture2D = Cast<UTexture2D>(Texture))
+		{
+			StarTexture = Texture2D;
+			break;
+		}
+	}
+	if (!StarTexture)
+	{
+		UE_LOG(LogOSRMSMapScreen, Warning, TEXT("No texture found in %s; the map has no star background."), StarMaterialPath);
+		return;
+	}
+	StarBrush.SetResourceObject(StarTexture);
+	StarBrush.DrawAs = ESlateBrushDrawType::Image;
+	UE_LOG(LogOSRMSMapScreen, Log, TEXT("Star texture for the map: %s"), *StarTexture->GetName());
+}
+
+// Shows a quarter of the panorama, with the aspect ratio of the map (the panorama is 2:1).
+void AOSRMSMapScreen::UpdateStarRegion()
+{
+	const float AspectHeightOverWidth = float(GMapHeight) / float(FMath::Max(GMapWidth, 1));
+	const float RegionWidth = 0.25f;
+	const float RegionHeight = FMath::Clamp(RegionWidth * 2.0f * AspectHeightOverWidth, 0.05f, 0.95f);
+	const float U0 = 0.30f;
+	const float V0 = 0.5f - RegionHeight * 0.5f;
+	StarBrush.SetUVRegion(FBox2f(FVector2f(U0, V0), FVector2f(U0 + RegionWidth, V0 + RegionHeight)));
+}
+
+FReply AOSRMSMapScreen::OnTopViewClicked()
+{
+	SetViewMode(EOSRMSMapView::TopDown);
+	return FReply::Handled();
+}
+
+FReply AOSRMSMapScreen::OnSideViewClicked()
+{
+	SetViewMode(EOSRMSMapView::Side);
+	return FReply::Handled();
+}
+
+void AOSRMSMapScreen::SetViewMode(EOSRMSMapView NewMode)
+{
+	if (NewMode == ViewMode)
+	{
+		return;
+	}
+	if (NewMode == EOSRMSMapView::Side)
+	{
+		// The section goes through the centre of the map.
+		if (SideAxis == 1)
+		{
+			SidePlane = FMath::FloorToInt(CenterY);
+			SideCenterH = CenterX;
+		}
+		else
+		{
+			SidePlane = FMath::FloorToInt(CenterX);
+			SideCenterH = CenterY;
+		}
+		SideCenterZ = double(TopZ - DepthBlocks) + 0.5;
+	}
+	else
+	{
+		if (SideAxis == 1)
+		{
+			CenterX = SideCenterH;
+			CenterY = double(SidePlane) + 0.5;
+		}
+		else
+		{
+			CenterY = SideCenterH;
+			CenterX = double(SidePlane) + 0.5;
+		}
+	}
+	ViewMode = NewMode;
+	bHover = false;
+	bMapDirty = true;
+}
+
+void AOSRMSMapScreen::ToggleSideAxis()
+{
+	if (ViewMode == EOSRMSMapView::Side)
+	{
+		// Rotate the section around the point where the two planes cross.
+		const int32 NewPlane = FMath::FloorToInt(SideCenterH);
+		SideCenterH = double(SidePlane) + 0.5;
+		SidePlane = NewPlane;
+	}
+	SideAxis = (SideAxis == 1) ? 2 : 1;
+	bHover = false;
+	bMapDirty = true;
 }
 
 FReply AOSRMSMapScreen::OnResourceClicked(int32 ResourceIndex)
@@ -510,7 +665,7 @@ void AOSRMSMapScreen::BuildWidgets()
 	AddSymbol(ColRockKnown, TEXT("Known rock"));
 	AddSymbol(ColFilteredOut, TEXT("Known, filtered out"));
 	AddSymbol(ColRemoved, TEXT("Dug out"));
-	AddSymbol(ColAir, TEXT("Outside (space)"));
+	AddSymbol(FColor(14, 20, 28), TEXT("Outside (space)"));
 	AddSymbol(ColSurface, TEXT("Surface edge"));
 	AddSymbol(ColRing, TEXT("Scan range"));
 	AddSymbol(ColHive, TEXT("HIVE"));
@@ -558,27 +713,35 @@ void AOSRMSMapScreen::BuildWidgets()
 			SNew(SVerticalBox)
 				+ SVerticalBox::Slot().FillHeight(1.0f)
 				[
-					SAssignNew(MapImage, SImage).Image(&MapBrush)
+					SNew(SOverlay)
+						+ SOverlay::Slot()
+						[
+							SNew(SImage).Image(&StarBrush).ColorAndOpacity(StarTint)
+						]
+						+ SOverlay::Slot()
+						[
+							SAssignNew(MapImage, SImage).Image(&MapBrush)
+						]
 				]
 				+ SVerticalBox::Slot().AutoHeight().Padding(0.0f, 10.0f, 0.0f, 0.0f)
 				[
 					SNew(SHorizontalBox)
 						+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 10.0f, 0.0f)
 						[
-							SNew(SButton).Text(FText::FromString(TEXT("SCAN")))
+							SNew(SButton).Text(FText::FromString(TEXT("Scan area")))
 								.OnClicked(FOnClicked::CreateUObject(this, &AOSRMSMapScreen::OnScanClicked))
 						]
 						+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 10.0f, 0.0f)
 						[
 							SNew(SButton).Text(FText::FromString(TEXT("Topdownview")))
-						]
-						+ SHorizontalBox::Slot().AutoWidth().Padding(0.0f, 0.0f, 10.0f, 0.0f)
-						[
-							SNew(SButton).Text(FText::FromString(TEXT("Sideview (9b-3)"))).IsEnabled(false)
+								.ButtonColorAndOpacity_Lambda([this]() { return FSlateColor(ViewMode == EOSRMSMapView::TopDown ? FLinearColor(0.2f, 0.45f, 0.7f, 1.0f) : FLinearColor::White); })
+								.OnClicked(FOnClicked::CreateUObject(this, &AOSRMSMapScreen::OnTopViewClicked))
 						]
 						+ SHorizontalBox::Slot().AutoWidth()
 						[
-							SNew(SButton).Text(FText::FromString(TEXT("Seethrough (9b-3)"))).IsEnabled(false)
+							SNew(SButton).Text(FText::FromString(TEXT("Sideview")))
+								.ButtonColorAndOpacity_Lambda([this]() { return FSlateColor(ViewMode == EOSRMSMapView::Side ? FLinearColor(0.2f, 0.45f, 0.7f, 1.0f) : FLinearColor::White); })
+								.OnClicked(FOnClicked::CreateUObject(this, &AOSRMSMapScreen::OnSideViewClicked))
 						]
 				]
 		]
@@ -697,7 +860,12 @@ void AOSRMSMapScreen::UpdateInput(APlayerController& PlayerController, float Del
 		Close();
 		return;
 	}
+	if (PlayerController.WasInputKeyJustPressed(EKeys::Q))
+	{
+		ToggleSideAxis();
+	}
 
+	const bool bSide = (ViewMode == EOSRMSMapView::Side);
 	const double Bound = double(MapBoundBlocks);
 	const double MinPixelsPerMeter = FMath::Max(0.02, double(FMath::Min(GMapWidth, GMapHeight)) / (2.0 * Bound));
 	const bool bShift = PlayerController.IsInputKeyDown(EKeys::LeftShift) || PlayerController.IsInputKeyDown(EKeys::RightShift);
@@ -720,13 +888,22 @@ void AOSRMSMapScreen::UpdateInput(APlayerController& PlayerController, float Del
 		}
 	}
 
-	// Home: back to HIVE, default zoom and the surface layer.
+	// Home: back to HIVE, default zoom.
 	if (PlayerController.WasInputKeyJustPressed(EKeys::Home))
 	{
-		CenterX = HiveMeters.X;
-		CenterY = HiveMeters.Y;
 		PixelsPerMeter = 2.0;
-		DepthBlocks = 0;
+		if (bSide)
+		{
+			SidePlane = (SideAxis == 1) ? HiveBlock.Y : HiveBlock.X;
+			SideCenterH = (SideAxis == 1) ? HiveMeters.X : HiveMeters.Y;
+			SideCenterZ = double(TopZ) - 100.0;
+		}
+		else
+		{
+			CenterX = HiveMeters.X;
+			CenterY = HiveMeters.Y;
+			DepthBlocks = 0;
+		}
 		bMapDirty = true;
 	}
 
@@ -736,8 +913,18 @@ void AOSRMSMapScreen::UpdateInput(APlayerController& PlayerController, float Del
 	{
 		if (bPanning)
 		{
-			CenterY -= (Px - LastCursorPx) / PixelsPerMeter;
-			CenterX += (Py - LastCursorPy) / PixelsPerMeter;
+			const double DeltaH = (Px - LastCursorPx) / PixelsPerMeter;
+			const double DeltaV = (Py - LastCursorPy) / PixelsPerMeter;
+			if (bSide)
+			{
+				SideCenterH -= DeltaH;
+				SideCenterZ += DeltaV;
+			}
+			else
+			{
+				CenterY -= DeltaH;
+				CenterX += DeltaV;
+			}
 			bMapDirty = true;
 		}
 		bPanning = true;
@@ -749,24 +936,32 @@ void AOSRMSMapScreen::UpdateInput(APlayerController& PlayerController, float Del
 		bPanning = false;
 	}
 
-	// Pan with the keys: north = +X (up), east = +Y (right).
+	// Pan with the keys: up and right on the screen.
 	{
 		const double Speed = (bShift ? 1800.0 : 600.0) / PixelsPerMeter;
-		double MoveNorth = 0.0;
-		double MoveEast = 0.0;
-		if (PlayerController.IsInputKeyDown(EKeys::W) || PlayerController.IsInputKeyDown(EKeys::Up)) { MoveNorth += 1.0; }
-		if (PlayerController.IsInputKeyDown(EKeys::S) || PlayerController.IsInputKeyDown(EKeys::Down)) { MoveNorth -= 1.0; }
-		if (PlayerController.IsInputKeyDown(EKeys::D) || PlayerController.IsInputKeyDown(EKeys::Right)) { MoveEast += 1.0; }
-		if (PlayerController.IsInputKeyDown(EKeys::A) || PlayerController.IsInputKeyDown(EKeys::Left)) { MoveEast -= 1.0; }
-		if (MoveNorth != 0.0 || MoveEast != 0.0)
+		double MoveUp = 0.0;
+		double MoveRight = 0.0;
+		if (PlayerController.IsInputKeyDown(EKeys::W) || PlayerController.IsInputKeyDown(EKeys::Up)) { MoveUp += 1.0; }
+		if (PlayerController.IsInputKeyDown(EKeys::S) || PlayerController.IsInputKeyDown(EKeys::Down)) { MoveUp -= 1.0; }
+		if (PlayerController.IsInputKeyDown(EKeys::D) || PlayerController.IsInputKeyDown(EKeys::Right)) { MoveRight += 1.0; }
+		if (PlayerController.IsInputKeyDown(EKeys::A) || PlayerController.IsInputKeyDown(EKeys::Left)) { MoveRight -= 1.0; }
+		if (MoveUp != 0.0 || MoveRight != 0.0)
 		{
-			CenterX += MoveNorth * Speed * double(DeltaSeconds);
-			CenterY += MoveEast * Speed * double(DeltaSeconds);
+			if (bSide)
+			{
+				SideCenterZ += MoveUp * Speed * double(DeltaSeconds);
+				SideCenterH += MoveRight * Speed * double(DeltaSeconds);
+			}
+			else
+			{
+				CenterX += MoveUp * Speed * double(DeltaSeconds);
+				CenterY += MoveRight * Speed * double(DeltaSeconds);
+			}
 			bMapDirty = true;
 		}
 	}
 
-	// Zoom and depth.
+	// Zoom, and depth (top view) or the position of the plane (side view).
 	int32 Wheel = 0;
 	if (PlayerController.WasInputKeyJustPressed(EKeys::MouseScrollUp)) { ++Wheel; }
 	if (PlayerController.WasInputKeyJustPressed(EKeys::MouseScrollDown)) { --Wheel; }
@@ -779,24 +974,42 @@ void AOSRMSMapScreen::UpdateInput(APlayerController& PlayerController, float Del
 		else
 		{
 			const int32 Step = bAlt ? 100 : (bShift ? 10 : 1);
-			DepthBlocks = FMath::Clamp(DepthBlocks - Wheel * Step, 0, MaxDepthBlocks);
+			if (bSide)
+			{
+				SidePlane += Wheel * Step;
+			}
+			else
+			{
+				DepthBlocks = FMath::Clamp(DepthBlocks - Wheel * Step, 0, MaxDepthBlocks);
+			}
 		}
 		bMapDirty = true;
 	}
 	if (PlayerController.WasInputKeyJustPressed(EKeys::PageUp))
 	{
-		DepthBlocks = FMath::Clamp(DepthBlocks - 100, 0, MaxDepthBlocks);
+		if (bSide) { SidePlane += 100; }
+		else { DepthBlocks = FMath::Clamp(DepthBlocks - 100, 0, MaxDepthBlocks); }
 		bMapDirty = true;
 	}
 	if (PlayerController.WasInputKeyJustPressed(EKeys::PageDown))
 	{
-		DepthBlocks = FMath::Clamp(DepthBlocks + 100, 0, MaxDepthBlocks);
+		if (bSide) { SidePlane -= 100; }
+		else { DepthBlocks = FMath::Clamp(DepthBlocks + 100, 0, MaxDepthBlocks); }
 		bMapDirty = true;
 	}
 
 	PixelsPerMeter = FMath::Clamp(PixelsPerMeter, MinPixelsPerMeter, 16.0);
-	CenterX = FMath::Clamp(CenterX, -Bound, Bound);
-	CenterY = FMath::Clamp(CenterY, -Bound, Bound);
+	if (bSide)
+	{
+		SidePlane = FMath::Clamp(SidePlane, -MapBoundBlocks, MapBoundBlocks);
+		SideCenterH = FMath::Clamp(SideCenterH, -Bound, Bound);
+		SideCenterZ = FMath::Clamp(SideCenterZ, -Bound, Bound);
+	}
+	else
+	{
+		CenterX = FMath::Clamp(CenterX, -Bound, Bound);
+		CenterY = FMath::Clamp(CenterY, -Bound, Bound);
+	}
 
 	const bool bHadHover = bHover;
 	const FOSRMSBlockCoord OldHover = HoverBlock;
@@ -804,10 +1017,11 @@ void AOSRMSMapScreen::UpdateInput(APlayerController& PlayerController, float Del
 	{
 		const double HalfWidth = double(GMapWidth) * 0.5;
 		const double HalfHeight = double(GMapHeight) * 0.5;
-		HoverBlock = FOSRMSBlockCoord(
-			FMath::FloorToInt(CenterX + (HalfHeight - Py) / PixelsPerMeter),
-			FMath::FloorToInt(CenterY + (Px - HalfWidth) / PixelsPerMeter),
-			TopZ - DepthBlocks);
+		const double RowCentre = bSide ? SideCenterZ : CenterX;
+		const double ColCentre = bSide ? SideCenterH : CenterY;
+		const int32 Row = FMath::FloorToInt(RowCentre + (HalfHeight - Py) / PixelsPerMeter);
+		const int32 Col = FMath::FloorToInt(ColCentre + (Px - HalfWidth) / PixelsPerMeter);
+		HoverBlock = bSide ? MapCellBlock(SideAxis, SidePlane, Row, Col) : MapCellBlock(0, TopZ - DepthBlocks, Row, Col);
 		bHover = true;
 	}
 	else
@@ -825,7 +1039,13 @@ void AOSRMSMapScreen::UpdateCache(double BudgetSeconds)
 	const FOSRMSVoxelWorld& Voxel = OSRMSGetDebugVoxelWorld();
 	++FrameCounter;
 
+	const bool bSide = (ViewMode == EOSRMSMapView::Side);
 	CurrentZ = TopZ - DepthBlocks;
+	const int32 Axis = bSide ? SideAxis : 0;
+	const int32 Plane = bSide ? SidePlane : CurrentZ;
+	const double RowCentre = bSide ? SideCenterZ : CenterX;
+	const double ColCentre = bSide ? SideCenterH : CenterY;
+
 	CurrentLevel = (PixelsPerMeter >= 1.0)
 		? 0
 		: FMath::Clamp(FMath::FloorToInt(FMath::Log2(float(1.0 / PixelsPerMeter))), 0, MapMaxLevel);
@@ -833,14 +1053,14 @@ void AOSRMSMapScreen::UpdateCache(double BudgetSeconds)
 
 	const double HalfWidth = double(GMapWidth) * 0.5;
 	const double HalfHeight = double(GMapHeight) * 0.5;
-	const int32 MinBlockX = FMath::Clamp(FMath::FloorToInt(CenterX - HalfHeight / PixelsPerMeter), -MapBoundBlocks, MapBoundBlocks);
-	const int32 MaxBlockX = FMath::Clamp(FMath::FloorToInt(CenterX + HalfHeight / PixelsPerMeter), -MapBoundBlocks, MapBoundBlocks);
-	const int32 MinBlockY = FMath::Clamp(FMath::FloorToInt(CenterY - HalfWidth / PixelsPerMeter), -MapBoundBlocks, MapBoundBlocks);
-	const int32 MaxBlockY = FMath::Clamp(FMath::FloorToInt(CenterY + HalfWidth / PixelsPerMeter), -MapBoundBlocks, MapBoundBlocks);
-	const int32 MinTx = (MinBlockX >> CurrentLevel) >> MapTileShift;
-	const int32 MaxTx = (MaxBlockX >> CurrentLevel) >> MapTileShift;
-	const int32 MinTy = (MinBlockY >> CurrentLevel) >> MapTileShift;
-	const int32 MaxTy = (MaxBlockY >> CurrentLevel) >> MapTileShift;
+	const int32 MinRow = FMath::Clamp(FMath::FloorToInt(RowCentre - HalfHeight / PixelsPerMeter), -MapBoundBlocks, MapBoundBlocks);
+	const int32 MaxRow = FMath::Clamp(FMath::FloorToInt(RowCentre + HalfHeight / PixelsPerMeter), -MapBoundBlocks, MapBoundBlocks);
+	const int32 MinCol = FMath::Clamp(FMath::FloorToInt(ColCentre - HalfWidth / PixelsPerMeter), -MapBoundBlocks, MapBoundBlocks);
+	const int32 MaxCol = FMath::Clamp(FMath::FloorToInt(ColCentre + HalfWidth / PixelsPerMeter), -MapBoundBlocks, MapBoundBlocks);
+	const int32 MinTx = (MinRow >> CurrentLevel) >> MapTileShift;
+	const int32 MaxTx = (MaxRow >> CurrentLevel) >> MapTileShift;
+	const int32 MinTy = (MinCol >> CurrentLevel) >> MapTileShift;
+	const int32 MaxTy = (MaxCol >> CurrentLevel) >> MapTileShift;
 
 	PendingTiles.Reset();
 	for (int32 Tx = MinTx; Tx <= MaxTx; ++Tx)
@@ -848,7 +1068,8 @@ void AOSRMSMapScreen::UpdateCache(double BudgetSeconds)
 		for (int32 Ty = MinTy; Ty <= MaxTy; ++Ty)
 		{
 			FOSRMSMapTileKey Key;
-			Key.Z = CurrentZ;
+			Key.Axis = Axis;
+			Key.Z = Plane;
 			Key.Level = CurrentLevel;
 			Key.Tx = Tx;
 			Key.Ty = Ty;
@@ -882,14 +1103,13 @@ void AOSRMSMapScreen::UpdateCache(double BudgetSeconds)
 		return;
 	}
 
-	// Build the tiles closest to the centre of the view first.
 	PendingTiles.Sort([&](const FOSRMSMapTileKey& A, const FOSRMSMapTileKey& B)
 		{
 			auto Distance2 = [&](const FOSRMSMapTileKey& K)
 				{
-					const double Cx = (double(K.Tx) + 0.5) * double(MapTileSize) * double(CellSize);
-					const double Cy = (double(K.Ty) + 0.5) * double(MapTileSize) * double(CellSize);
-					return FMath::Square(Cx - CenterX) + FMath::Square(Cy - CenterY);
+					const double Rc = (double(K.Tx) + 0.5) * double(MapTileSize) * double(CellSize);
+					const double Cc = (double(K.Ty) + 0.5) * double(MapTileSize) * double(CellSize);
+					return FMath::Square(Rc - RowCentre) + FMath::Square(Cc - ColCentre);
 				};
 			return Distance2(A) < Distance2(B);
 		});
@@ -920,24 +1140,24 @@ void AOSRMSMapScreen::UpdateCache(double BudgetSeconds)
 			{
 				return;
 			}
-			const int32 Row = Tile->RebuildRow;
-			const int32 CellX = Key.Tx * MapTileSize + Row;
-			const int32 Bx = CellX * KeyCellSize + (KeyCellSize >> 1);
+			const int32 LocalRow = Tile->RebuildRow;
+			const int32 CellRow = Key.Tx * MapTileSize + LocalRow;
+			const int32 RowBlock = CellRow * KeyCellSize + (KeyCellSize >> 1);
 			for (int32 Col = 0; Col < MapTileSize; ++Col)
 			{
-				const int32 CellY = Key.Ty * MapTileSize + Col;
-				const int32 By = CellY * KeyCellSize + (KeyCellSize >> 1);
-				const FOSRMSBlockCoord Block(Bx, By, Key.Z);
+				const int32 CellCol = Key.Ty * MapTileSize + Col;
+				const int32 ColBlock = CellCol * KeyCellSize + (KeyCellSize >> 1);
+				const FOSRMSBlockCoord Block = MapCellBlock(Key.Axis, Key.Z, RowBlock, ColBlock);
 				const EOSRMSBlockState State = Voxel.GetBlockState(Block);
-				const int32 Index = Row * MapTileSize + Col;
+				const int32 Index = LocalRow * MapTileSize + Col;
 				Tile->State[Index] = static_cast<uint8>(State);
 				FColor Colour = ColRockKnown;
 				uint8 ResourceId = 255;
 				if (State == EOSRMSBlockState::Solid)
 				{
-					const int64 Dx = int64(Bx) - HiveBlock.X;
-					const int64 Dy = int64(By) - HiveBlock.Y;
-					const int64 Dz = int64(Key.Z) - HiveBlock.Z;
+					const int64 Dx = int64(Block.X) - HiveBlock.X;
+					const int64 Dy = int64(Block.Y) - HiveBlock.Y;
+					const int64 Dz = int64(Block.Z) - HiveBlock.Z;
 					if (Dx * Dx + Dy * Dy + Dz * Dz <= MaxDistance2)
 					{
 						Colour = ColourForComposition(Voxel.GetComposition(Block), BackgroundAmounts, &ResourceId);
@@ -953,16 +1173,14 @@ void AOSRMSMapScreen::UpdateCache(double BudgetSeconds)
 	}
 }
 
-void AOSRMSMapScreen::RenderMap()
+void AOSRMSMapScreen::RenderCells(int32 Axis, int32 Plane, double RowCentre, double ColCentre)
 {
 	const FOSRMSKnowledge& Know = OSRMSGetKnowledge();
-	const int32 Z = CurrentZ;
 	const int32 Level = CurrentLevel;
 	const int32 CellSize = 1 << Level;
 	const double HalfWidth = double(GMapWidth) * 0.5;
 	const double HalfHeight = double(GMapHeight) * 0.5;
-	const double Ppm = PixelsPerMeter;
-	const double Inv = 1.0 / Ppm;
+	const double Inv = 1.0 / PixelsPerMeter;
 
 	FOSRMSChunkCoord LastChunk(MAX_int32, MAX_int32, MAX_int32);
 	const TArray<uint32>* Bits = nullptr;
@@ -972,21 +1190,22 @@ void AOSRMSMapScreen::RenderMap()
 
 	for (int32 Py = 0; Py < GMapHeight; ++Py)
 	{
-		const int32 Bx = FMath::FloorToInt(CenterX + (HalfHeight - (double(Py) + 0.5)) * Inv);
-		const int32 CellX = Bx >> Level;
-		const int32 Tx = CellX >> MapTileShift;
-		const int32 Row = CellX & MapTileMask;
-		const int32 RepX = CellX * CellSize + (CellSize >> 1);
+		const int32 RowBlock = FMath::FloorToInt(RowCentre + (HalfHeight - (double(Py) + 0.5)) * Inv);
+		const int32 CellRow = RowBlock >> Level;
+		const int32 Tx = CellRow >> MapTileShift;
+		const int32 LocalRow = CellRow & MapTileMask;
+		const int32 RepRow = CellRow * CellSize + (CellSize >> 1);
 		for (int32 Px = 0; Px < GMapWidth; ++Px)
 		{
-			const int32 By = FMath::FloorToInt(CenterY + ((double(Px) + 0.5) - HalfWidth) * Inv);
-			const int32 CellY = By >> Level;
-			const int32 Ty = CellY >> MapTileShift;
-			const int32 Col = CellY & MapTileMask;
+			const int32 ColBlock = FMath::FloorToInt(ColCentre + ((double(Px) + 0.5) - HalfWidth) * Inv);
+			const int32 CellCol = ColBlock >> Level;
+			const int32 Ty = CellCol >> MapTileShift;
+			const int32 LocalCol = CellCol & MapTileMask;
 
 			if (!bHasLastKey || Tx != LastKey.Tx || Ty != LastKey.Ty)
 			{
-				LastKey.Z = Z;
+				LastKey.Axis = Axis;
+				LastKey.Z = Plane;
 				LastKey.Level = Level;
 				LastKey.Tx = Tx;
 				LastKey.Ty = Ty;
@@ -995,14 +1214,14 @@ void AOSRMSMapScreen::RenderMap()
 			}
 
 			FColor Colour = ColAir;
-			if (!Tile || Row >= Tile->ValidRows)
+			if (!Tile || LocalRow >= Tile->ValidRows)
 			{
-				const bool bInBounds = FMath::Abs(Bx) <= MapBoundBlocks && FMath::Abs(By) <= MapBoundBlocks;
+				const bool bInBounds = FMath::Abs(RowBlock) <= MapBoundBlocks && FMath::Abs(ColBlock) <= MapBoundBlocks;
 				Colour = bInBounds ? ColPending : ColAir;
 			}
 			else
 			{
-				const int32 Index = Row * MapTileSize + Col;
+				const int32 Index = LocalRow * MapTileSize + LocalCol;
 				const uint8 State = Tile->State[Index];
 				if (State == static_cast<uint8>(EOSRMSBlockState::Outside))
 				{
@@ -1014,7 +1233,7 @@ void AOSRMSMapScreen::RenderMap()
 				}
 				else
 				{
-					const FOSRMSBlockCoord Block(RepX, CellY * CellSize + (CellSize >> 1), Z);
+					const FOSRMSBlockCoord Block = MapCellBlock(Axis, Plane, RepRow, CellCol * CellSize + (CellSize >> 1));
 					const FOSRMSChunkCoord Chunk = FOSRMSChunkCoord::FromBlock(Block);
 					if (!(Chunk == LastChunk))
 					{
@@ -1044,6 +1263,7 @@ void AOSRMSMapScreen::RenderMap()
 			Pixels[Py * GMapWidth + Px] = Colour;
 		}
 	}
+
 	// Surface edge: solid pixels next to space.
 	{
 		TArray<int32> EdgeIndices;
@@ -1067,6 +1287,180 @@ void AOSRMSMapScreen::RenderMap()
 			Pixels[I] = ColSurface;
 		}
 	}
+}
+
+void AOSRMSMapScreen::RenderSideView()
+{
+	const FOSRMSKnowledge& Know = OSRMSGetKnowledge();
+	const double HalfWidth = double(GMapWidth) * 0.5;
+	const double HalfHeight = double(GMapHeight) * 0.5;
+	const double Ppm = PixelsPerMeter;
+
+	RenderCells(SideAxis, SidePlane, SideCenterZ, SideCenterH);
+
+	auto ToPx = [&](double MetersH) { return HalfWidth + (MetersH - SideCenterH) * Ppm; };
+	auto ToPy = [&](double MetersZ) { return HalfHeight - (MetersZ - SideCenterZ) * Ppm; };
+
+	// The grid is aligned to HIVE: horizontal offsets along the section, vertical offsets in depth below the HIVE surface layer.
+	const double OriginH = double(SideAxis == 1 ? HiveBlock.X : HiveBlock.Y);
+	const double OriginZ = double(TopZ);
+	const double Major = MapGridSpacing(Ppm);
+	const double Minor = Major / 5.0;
+	const double HMin = SideCenterH - HalfWidth / Ppm;
+	const double HMax = SideCenterH + HalfWidth / Ppm;
+	const double ZMin = SideCenterZ - HalfHeight / Ppm;
+	const double ZMax = SideCenterZ + HalfHeight / Ppm;
+
+	auto GridPass = [&](double Spacing, float Alpha)
+		{
+			for (double V = OriginH + FMath::CeilToDouble((HMin - OriginH) / Spacing) * Spacing; V <= HMax; V += Spacing)
+			{
+				const int32 X = FMath::FloorToInt(ToPx(V));
+				for (int32 Y = 0; Y < GMapHeight; ++Y) { BlendPixel(Pixels, X, Y, ColGrid, Alpha); }
+			}
+			for (double V = OriginZ + FMath::CeilToDouble((ZMin - OriginZ) / Spacing) * Spacing; V <= ZMax; V += Spacing)
+			{
+				const int32 Y = FMath::FloorToInt(ToPy(V));
+				for (int32 X = 0; X < GMapWidth; ++X) { BlendPixel(Pixels, X, Y, ColGrid, Alpha); }
+			}
+		};
+	if (Minor * Ppm >= 10.0)
+	{
+		GridPass(Minor, 0.12f);
+	}
+	GridPass(Major, 0.30f);
+
+	auto OffsetLabel = [](double Offset, TCHAR Plus, TCHAR Minus) -> FString
+		{
+			const int32 Value = FMath::RoundToInt(FMath::Abs(Offset));
+			if (Value == 0)
+			{
+				return FString(TEXT("0"));
+			}
+			const FString Number = (Value >= 1000 && Value % 1000 == 0)
+				? FString::Printf(TEXT("%dk"), Value / 1000)
+				: FString::Printf(TEXT("%d"), Value);
+			return FString::Printf(TEXT("%c %s"), Offset > 0.0 ? Plus : Minus, *Number);
+		};
+	const TCHAR PlusLetter = (SideAxis == 1) ? TEXT('N') : TEXT('E');
+	const TCHAR MinusLetter = (SideAxis == 1) ? TEXT('S') : TEXT('W');
+	for (double V = OriginH + FMath::CeilToDouble((HMin - OriginH) / Major) * Major; V <= HMax; V += Major)
+	{
+		DrawMapText(Pixels, FMath::FloorToInt(ToPx(V)) + 3, 3, OffsetLabel(V - OriginH, PlusLetter, MinusLetter), ColLabel, 2);
+	}
+	for (double V = OriginZ + FMath::CeilToDouble((ZMin - OriginZ) / Major) * Major; V <= ZMax; V += Major)
+	{
+		DrawMapText(Pixels, 3, FMath::FloorToInt(ToPy(V)) + 3, OffsetLabel(OriginZ - V, TEXT('D'), TEXT('U')), ColLabel, 2);
+	}
+
+	// The layer of the top view.
+	{
+		const int32 LineY = FMath::RoundToInt(ToPy(double(TopZ - DepthBlocks) + 0.5));
+		for (int32 X = 0; X < GMapWidth; ++X)
+		{
+			if (((X / 8) % 2) == 0)
+			{
+				BlendPixel(Pixels, X, LineY, ColHover, 0.7f);
+			}
+		}
+	}
+
+	// Scan range: the cross-section of the scanned sphere with this plane.
+	{
+		const double HiveH = (SideAxis == 1) ? HiveMeters.X : HiveMeters.Y;
+		const double PlaneOffset = ((SideAxis == 1) ? HiveMeters.Y : HiveMeters.X) - (double(SidePlane) + 0.5);
+		const double SphereRadius = bPulsing ? PulseRadius : (Know.GetKnownCount() > 0 ? ScanRadiusMeters : 0.0);
+		const double RingMeters = FMath::Sqrt(FMath::Max(0.0, SphereRadius * SphereRadius - PlaneOffset * PlaneOffset));
+		if (RingMeters > 0.5)
+		{
+			const double RingPx = RingMeters * Ppm;
+			const double Cx = ToPx(HiveH);
+			const double Cy = ToPy(HiveMeters.Z);
+			const int32 Steps = FMath::Clamp(int32(RingPx * 6.5), 64, 4000);
+			for (int32 i = 0; i < Steps; ++i)
+			{
+				if (!bPulsing && ((i / 40) % 2) == 1)
+				{
+					continue;
+				}
+				const double Angle = 2.0 * UE_DOUBLE_PI * double(i) / double(Steps);
+				const int32 X = FMath::RoundToInt(Cx + FMath::Cos(Angle) * RingPx);
+				const int32 Y = FMath::RoundToInt(Cy + FMath::Sin(Angle) * RingPx);
+				FillRect(Pixels, X, Y, X + 1, Y + 1, ColRing, 0.9f);
+			}
+		}
+	}
+
+	// HIVE: bright when it lies on the plane, dim when it lies beside it.
+	{
+		const double HiveH = (SideAxis == 1) ? HiveMeters.X : HiveMeters.Y;
+		const double HalfLength = (SideAxis == 1) ? 2.5 : 1.5;
+		const double PlaneOffset = ((SideAxis == 1) ? HiveMeters.Y : HiveMeters.X) - (double(SidePlane) + 0.5);
+		const bool bOnPlane = FMath::Abs(PlaneOffset) <= 2.0;
+		int32 X0 = FMath::FloorToInt(ToPx(HiveH - HalfLength));
+		int32 X1 = FMath::CeilToInt(ToPx(HiveH + HalfLength));
+		const int32 Y0 = FMath::FloorToInt(ToPy(HiveMeters.Z + 1.5));
+		const int32 Y1 = FMath::CeilToInt(ToPy(HiveMeters.Z - 1.5));
+		if (X1 - X0 < 3)
+		{
+			X0 -= 1;
+			X1 += 1;
+		}
+		FillRect(Pixels, X0, Y0, X1, Y1, ColHive, bOnPlane ? 0.9f : 0.35f);
+		if (bOnPlane)
+		{
+			OutlineRect(Pixels, X0, Y0, X1, Y1, FColor::White);
+		}
+	}
+
+	if (bHover)
+	{
+		const double HoverH = (SideAxis == 1) ? double(HoverBlock.X) : double(HoverBlock.Y);
+		OutlineRect(Pixels,
+			FMath::FloorToInt(ToPx(HoverH)), FMath::FloorToInt(ToPy(double(HoverBlock.Z + 1))),
+			FMath::FloorToInt(ToPx(HoverH + 1.0)), FMath::FloorToInt(ToPy(double(HoverBlock.Z))), ColHover);
+	}
+
+	if (SideAxis == 1)
+	{
+		DrawSideCompass(Pixels, TEXT('S'), TEXT('N'));
+	}
+	else
+	{
+		DrawSideCompass(Pixels, TEXT('W'), TEXT('E'));
+	}
+	DrawScaleBar(Pixels, Ppm);
+	UploadMapPixels();
+}
+
+void AOSRMSMapScreen::UploadMapPixels()
+{
+	if (MapTexture && MapTexture->GetPlatformData() && MapTexture->GetPlatformData()->Mips.Num() > 0)
+	{
+		FTexture2DMipMap& Mip = MapTexture->GetPlatformData()->Mips[0];
+		void* Data = Mip.BulkData.Lock(LOCK_READ_WRITE);
+		FMemory::Memcpy(Data, Pixels.GetData(), Pixels.Num() * sizeof(FColor));
+		Mip.BulkData.Unlock();
+		MapTexture->UpdateResource();
+	}
+}
+
+void AOSRMSMapScreen::RenderMap()
+{
+	if (ViewMode == EOSRMSMapView::Side)
+	{
+		RenderSideView();
+		return;
+	}
+
+	const FOSRMSKnowledge& Know = OSRMSGetKnowledge();
+	const int32 Z = CurrentZ;
+	const double HalfWidth = double(GMapWidth) * 0.5;
+	const double HalfHeight = double(GMapHeight) * 0.5;
+	const double Ppm = PixelsPerMeter;
+
+	RenderCells(0, Z, CenterX, CenterY);
+
 
 	auto ToPx = [&](double MetersY) { return HalfWidth + (MetersY - CenterY) * Ppm; };
 	auto ToPy = [&](double MetersX) { return HalfHeight - (MetersX - CenterX) * Ppm; };
@@ -1194,17 +1588,25 @@ void AOSRMSMapScreen::RenderMap()
 			FMath::FloorToInt(ToPx(double(HoverBlock.Y + 1))), FMath::FloorToInt(ToPy(double(HoverBlock.X))), ColHover);
 	}
 
+	// Section line of the side view: it runs through the centre of the map.
+	{
+		const bool bAlongY = (SideAxis == 1);
+		const int32 Mid = bAlongY ? FMath::RoundToInt(HalfWidth) : FMath::RoundToInt(HalfHeight);
+		const int32 Length = bAlongY ? GMapHeight : GMapWidth;
+		for (int32 I = 0; I < Length; ++I)
+		{
+			if (((I / 8) % 2) == 0)
+			{
+				BlendPixel(Pixels, bAlongY ? Mid : I, bAlongY ? I : Mid, ColHover, 0.6f);
+			}
+		}
+		DrawMapText(Pixels, bAlongY ? Mid + 4 : 20, bAlongY ? 20 : Mid + 4, bAlongY ? TEXT("N-S") : TEXT("E-W"), ColHover, 2);
+	}
+
 	DrawCompass(Pixels);
 	DrawScaleBar(Pixels, Ppm);
 
-	if (MapTexture && MapTexture->GetPlatformData() && MapTexture->GetPlatformData()->Mips.Num() > 0)
-	{
-		FTexture2DMipMap& Mip = MapTexture->GetPlatformData()->Mips[0];
-		void* Data = Mip.BulkData.Lock(LOCK_READ_WRITE);
-		FMemory::Memcpy(Data, Pixels.GetData(), Pixels.Num() * sizeof(FColor));
-		Mip.BulkData.Unlock();
-		MapTexture->UpdateResource();
-	}
+	UploadMapPixels();
 }
 
 void AOSRMSMapScreen::BuildAsteroidBase()
@@ -1409,6 +1811,12 @@ void AOSRMSMapScreen::UpdateInfoText()
 	const double Spacing = MapGridSpacing(PixelsPerMeter);
 
 	FString Text;
+	if (ViewMode == EOSRMSMapView::Side)
+	{
+		Text += FString::Printf(TEXT("Side view: %s section at %s = %d (Q switches, wheel moves the plane)\n"),
+			SideAxis == 1 ? TEXT("north-south") : TEXT("east-west"), SideAxis == 1 ? TEXT("Y") : TEXT("X"), SidePlane);
+		Text += FString::Printf(TEXT("Yellow dashes: top-view layer at %d m depth\n"), DepthBlocks);
+	}
 	Text += FString::Printf(TEXT("Depth: %d of %d m below the HIVE surface | layer Z %d (centre = 0)\n"), DepthBlocks, MaxDepthBlocks, CurrentZ);
 	Text += FString::Printf(TEXT("Zoom: %.2f px/m | grid %.0f m\n"), PixelsPerMeter, Spacing);
 	Text += FString::Printf(TEXT("View centre: X %.0f, Y %.0f from the centre | %.0f m N, %.0f m E of HIVE\n"),
