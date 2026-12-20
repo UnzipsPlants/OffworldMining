@@ -31,6 +31,11 @@ public:
 	float GetTimeScale() const { return TimeScale; }
 	FVector GetDropoffMeters() const { return DropoffMeters; }
 	void SetDropoffMeters(const FVector& InDropoffMeters) { DropoffMeters = InDropoffMeters; }
+	// Maximum number of Diggers (console variable OSRMS.Digger.MaxCount).
+	static int32 GetMaxDiggers();
+	int32 GetPendingCount() const { return Pending.Num(); }
+	int32 GetClaimedCount() const { return Claimed.Num(); }
+	int32 GetTotalDug() const { return TotalDug; }
 	void LogStatus() const;
 
 private:
