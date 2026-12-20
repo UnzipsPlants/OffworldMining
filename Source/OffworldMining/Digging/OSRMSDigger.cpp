@@ -4,6 +4,7 @@
 #include "Engine/StaticMesh.h"
 #include "Math/RotationMatrix.h"
 #include "UObject/ConstructorHelpers.h"
+#include "OSRMSDevStats.h"
 
 AOSRMSDigger::AOSRMSDigger()
 {
@@ -53,6 +54,10 @@ int32 AOSRMSDigger::GetLoadTotal() const
 void AOSRMSDigger::SetPose(const FVector& Meters, const FVector& LookDirection)
 {
 	PositionMeters = Meters;
+	if (OSRMSDevIsolateNoTransform() && !GetActorLocation().IsNearlyZero())
+	{
+		return;
+	}
 	const FVector Up = Meters.GetSafeNormal();
 	const FVector Forward = LookDirection - Up * FVector::DotProduct(LookDirection, Up);
 	FRotator Rotation = GetActorRotation();
@@ -101,6 +106,13 @@ void AOSRMSDigger::FinishDig(AOSRMSDigManager* Mgr)
 void AOSRMSDigger::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	FOSRMSDevCounters& DevCounters = OSRMSGetDevCounters();
+	FOSRMSDevTimer DevTimer(DevCounters.DiggerTickSeconds);
+	++DevCounters.DiggerTicks;
+	if (OSRMSDevIsolateNoDiggerTick())
+	{
+		return;
+	}
 
 	AOSRMSDigManager* Mgr = Manager.Get();
 	if (!Mgr)

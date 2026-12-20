@@ -42,9 +42,9 @@ static FAutoConsoleCommandWithWorldAndArgs GOSRMSDiggerSpawn(
 
 			int32 Count = 0;
 			for (TActorIterator<AOSRMSDigger> It(World); It; ++It) { ++Count; }
-			if (Count >= 8)
+			if (Count >= AOSRMSDigManager::GetMaxDiggers())
 			{
-				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Maximum of 8 Diggers."));
+				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Maximum of %d Diggers (see OSRMS.Digger.MaxCount)."), AOSRMSDigManager::GetMaxDiggers());
 				return;
 			}
 

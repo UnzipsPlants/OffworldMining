@@ -31,6 +31,7 @@ public:
 	const TCHAR* GetStateText() const;
 	int32 GetLoadTotal() const;
 	FVector GetPositionMeters() const { return PositionMeters; }
+	EOSRMSDiggerState GetState() const { return State; }
 
 private:
 	void SetPose(const FVector& Meters, const FVector& LookDirection);

@@ -4,6 +4,8 @@
 #include "Components/SceneComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "HAL/IConsoleManager.h"
+#include "OSRMSDevStats.h"
 
 namespace
 {
@@ -15,6 +17,21 @@ namespace
 	};
 }
 
+static TAutoConsoleVariable<int32> CVarMaxDiggers(
+	TEXT("OSRMS.Digger.MaxCount"), 8,
+	TEXT("Maximum number of Diggers (1 to 100000). The default of 8 is a temporary test limit."),
+	ECVF_Default);
+
+static TAutoConsoleVariable<int32> CVarLogDeliveries(
+	TEXT("OSRMS.Digger.LogDeliveries"), 1,
+	TEXT("1 = log every delivery of a Digger, 0 = silent."),
+	ECVF_Default);
+
+int32 AOSRMSDigManager::GetMaxDiggers()
+{
+	return FMath::Clamp(CVarMaxDiggers.GetValueOnGameThread(), 1, 100000);
+}
+
 AOSRMSDigManager::AOSRMSDigManager()
 {
 	PrimaryActorTick.bCanEverTick = true;
@@ -24,6 +41,7 @@ AOSRMSDigManager::AOSRMSDigManager()
 
 int32 AOSRMSDigManager::AddVolume(const FOSRMSBlockCoord& Min, const FIntVector& Size, int32* OutProtectedSkipped)
 {
+
 	const FOSRMSVoxelWorld& World = OSRMSGetDebugVoxelWorld();
 	int32 Added = 0;
 	for (int32 X = Min.X; X < Min.X + Size.X; ++X)
@@ -55,6 +73,9 @@ int32 AOSRMSDigManager::AddVolume(const FOSRMSBlockCoord& Min, const FIntVector&
 
 bool AOSRMSDigManager::RequestTarget(const FVector& FromMeters, FOSRMSBlockCoord& OutBlock, FVector& OutStandMeters)
 {
+	FOSRMSDevCounters& DevCounters = OSRMSGetDevCounters();
+	FOSRMSDevTimer DevTimer(DevCounters.RequestTargetSeconds);
+	++DevCounters.RequestTargetCalls;
 	const FOSRMSVoxelWorld& World = OSRMSGetDebugVoxelWorld();
 	double BestDistance = 1.0e30;
 	bool bFound = false;
@@ -88,6 +109,7 @@ bool AOSRMSDigManager::RequestTarget(const FVector& FromMeters, FOSRMSBlockCoord
 
 	if (!bFound)
 	{
+		++DevCounters.RequestTargetFailed;
 		return false;
 	}
 	Claimed.Add(BestBlock);
@@ -106,6 +128,7 @@ void AOSRMSDigManager::OnBlockDug(const FOSRMSBlockCoord& Block)
 {
 	Claimed.Remove(Block);
 	Pending.Remove(Block);
+	++OSRMSGetDevCounters().BlocksDug;
 	++TotalDug;
 	DirtyBlocks.Add(Block);
 }
@@ -118,7 +141,12 @@ void AOSRMSDigManager::Deliver(const int32* Amounts)
 		StockE[i] += Amounts[i];
 		Sum += Amounts[i];
 	}
-	UE_LOG(LogOSRMSVoxel, Log, TEXT("Delivery: %lld E"), Sum);
+	OSRMSGetDevCounters().DeliveredE += Sum;
+	++OSRMSGetDevCounters().Deliveries;
+	if (CVarLogDeliveries.GetValueOnGameThread() != 0)
+	{
+		UE_LOG(LogOSRMSVoxel, Log, TEXT("Delivery: %lld E"), Sum);
+	}
 }
 
 int32 AOSRMSDigManager::TakeRockForStoneComposite(int32 Amount)
@@ -138,6 +166,7 @@ int32 AOSRMSDigManager::TakeRockForStoneComposite(int32 Amount)
 void AOSRMSDigManager::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	FOSRMSDevTimer DevTimer(OSRMSGetDevCounters().ManagerTickSeconds);
 
 	UWorld* World = GetWorld();
 	if (!World || DirtyBlocks.Num() == 0)
@@ -147,6 +176,10 @@ void AOSRMSDigManager::Tick(float DeltaSeconds)
 
 	TArray<FOSRMSBlockCoord> Dirty = MoveTemp(DirtyBlocks);
 	DirtyBlocks.Reset();
+	if (OSRMSDevIsolateNoChunkRebuild())
+	{
+		return;
+	}
 
 	// Rebuild every chunk within 3 blocks of a dug block, because the smooth surface reaches beyond the block itself.
 	for (TActorIterator<AOSRMSVoxelDebugChunk> It(World); It; ++It)
@@ -156,6 +189,7 @@ void AOSRMSDigManager::Tick(float DeltaSeconds)
 			if (It->OverlapsBlocks(FOSRMSBlockCoord(B.X - 3, B.Y - 3, B.Z - 3), FOSRMSBlockCoord(B.X + 3, B.Y + 3, B.Z + 3)))
 			{
 				It->Rebuild();
+				++OSRMSGetDevCounters().ChunkRebuilds;
 				break;
 			}
 		}
@@ -170,9 +204,16 @@ void AOSRMSDigManager::LogStatus() const
 		for (TActorIterator<AOSRMSDigger> It(World); It; ++It)
 		{
 			++DiggerCount;
-			const FVector P = It->GetPositionMeters();
-			UE_LOG(LogOSRMSVoxel, Log, TEXT("  Digger %d: %s, load %d E, position (%.1f, %.1f, %.1f)"),
-				DiggerCount, It->GetStateText(), It->GetLoadTotal(), P.X, P.Y, P.Z);
+			if (DiggerCount <= 10)
+			{
+				const FVector P = It->GetPositionMeters();
+				UE_LOG(LogOSRMSVoxel, Log, TEXT("  Digger %d: %s, load %d E, position (%.1f, %.1f, %.1f)"),
+					DiggerCount, It->GetStateText(), It->GetLoadTotal(), P.X, P.Y, P.Z);
+			}
+		}
+		if (DiggerCount > 10)
+		{
+			UE_LOG(LogOSRMSVoxel, Log, TEXT("  (only the first 10 of %d Diggers are listed)"), DiggerCount);
 		}
 	}
 
