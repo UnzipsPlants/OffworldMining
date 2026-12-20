@@ -4,6 +4,7 @@
 #include "Misc/Paths.h"
 #include "Serialization/ArrayWriter.h"
 #include "Serialization/MemoryReader.h"
+#include "Math/RandomStream.h"
 
 DEFINE_LOG_CATEGORY(LogOSRMSVoxel);
 
@@ -337,14 +338,89 @@ namespace
 		}
 		return Sum / 1.75;
 	}
+
+	struct FCrater
+	{
+		FVector Direction = FVector(0.0, 0.0, 1.0);
+		double Radius = 0.0;              // meters along the surface
+		double CosAngularRadius = 1.0;
+		double Depth = 0.0;               // meters
+	};
+
+	// Places broad, shallow craters on the sphere. The same seed always gives the same craters.
+	// Craters stay away from the start point (+Z) so the HIVE start zone is not affected.
+	TArray<FCrater> MakeCraters(const FOSRMSCraterSettings& Settings, double BaseRadius, int32 Seed)
+	{
+		TArray<FCrater> Result;
+		if (Settings.Count <= 0 || BaseRadius <= 0.0)
+		{
+			return Result;
+		}
+
+		constexpr double KeepClearMeters = 50.0;
+		FRandomStream Stream(static_cast<int32>(HashU32(uint32(Seed) * 0x9E3779B1U + 0xC4A7E5u)));
+		const int32 MaxAttempts = Settings.Count * 20;
+
+		for (int32 Attempt = 0; Attempt < MaxAttempts && Result.Num() < Settings.Count; ++Attempt)
+		{
+			const double Z = Stream.FRand() * 2.0 - 1.0;
+			const double Phi = Stream.FRand() * 2.0 * UE_DOUBLE_PI;
+			const double Rxy = FMath::Sqrt(FMath::Max(0.0, 1.0 - Z * Z));
+			const FVector Direction(Rxy * FMath::Cos(Phi), Rxy * FMath::Sin(Phi), Z);
+
+			// Squared random value: many small craters, few large ones. Larger craters are deeper.
+			const double U = Stream.FRand();
+			const double Size = U * U;
+
+			FCrater Crater;
+			Crater.Direction = Direction;
+			Crater.Radius = FMath::Lerp(Settings.MinRadius, Settings.MaxRadius, Size);
+			Crater.Depth = FMath::Lerp(Settings.MinDepth, Settings.MaxDepth, Size);
+			Crater.CosAngularRadius = FMath::Cos(Crater.Radius / BaseRadius);
+
+			// Distance along the surface from the start point (+Z) to the crater centre.
+			const double ArcToStart = FMath::Acos(FMath::Clamp(Direction.Z, -1.0, 1.0)) * BaseRadius;
+			if (ArcToStart < Crater.Radius + KeepClearMeters)
+			{
+				continue;
+			}
+			Result.Add(Crater);
+		}
+		return Result;
+	}
+
+	// Total depth in meters that all craters take off the surface in direction D (unit vector).
+	double CraterDip(const TArray<FCrater>& Craters, const FVector& D, double BaseRadius)
+	{
+		double Dip = 0.0;
+		for (const FCrater& Crater : Craters)
+		{
+			const double CosAngle = FVector::DotProduct(D, Crater.Direction);
+			if (CosAngle < Crater.CosAngularRadius)
+			{
+				continue;
+			}
+			const double Arc = FMath::Acos(FMath::Clamp(CosAngle, -1.0, 1.0)) * BaseRadius;
+			const double T = Arc / Crater.Radius;
+			if (T >= 1.0)
+			{
+				continue;
+			}
+			// Smooth bowl: zero slope at the edge, deepest at the centre.
+			const double Profile = 1.0 - T * T;
+			Dip += Crater.Depth * Profile * Profile;
+		}
+		return Dip;
+	}
 }
 
-FOSRMSVoxelWorld::FOSRMSVoxelWorld(double InRadiusMeters, int32 InSeed, double InShapeAmplitude)
+FOSRMSVoxelWorld::FOSRMSVoxelWorld(double InRadiusMeters, int32 InSeed, double InShapeAmplitude, const FOSRMSCraterSettings& InCraters)
 	: RadiusMeters(InRadiusMeters)
 	, Seed(InSeed)
 	, ShapeAmplitude(FMath::Clamp(InShapeAmplitude, 0.0, 0.4))
 	, RadiusMin(InRadiusMeters)
 	, RadiusMax(InRadiusMeters)
+	, Craters(InCraters)
 {
 	if (ShapeAmplitude > 0.0)
 	{
@@ -364,6 +440,7 @@ void FOSRMSVoxelWorld::BuildShapeTable()
 	Radii.SetNumUninitialized(Total);
 
 	// The top (+Z) stays at the base radius.
+	const TArray<FCrater> CraterList = MakeCraters(Craters, RadiusMeters, Seed);
 	const double Reference = Fbm(FVector(0.0, 0.0, 1.0), Seed);
 	double Lowest = 1.0e30;
 	double Highest = 0.0;
@@ -388,7 +465,7 @@ void FOSRMSVoxelWorld::BuildShapeTable()
 				}
 				D = D.GetSafeNormal();
 
-				const double R = RadiusMeters * (1.0 + ShapeAmplitude * (Fbm(D, Seed) - Reference));
+				const double R = RadiusMeters * (1.0 + ShapeAmplitude * (Fbm(D, Seed) - Reference)) - CraterDip(CraterList, D, RadiusMeters);
 				const int32 Index = Face * N * N + J * N + I;
 				Dirs[Index] = D;
 				Radii[Index] = R;
@@ -432,6 +509,16 @@ void FOSRMSVoxelWorld::BuildShapeTable()
 	RadiusMin = Lowest - 1.0;
 	RadiusMax = Highest + 1.0;
 	SlopeBound = MaxSlope * 1.5;
+
+	UE_LOG(LogOSRMSVoxel, Log, TEXT("Craters: %d of %d placed."), CraterList.Num(), Craters.Count);
+	for (int32 i = 0; i < CraterList.Num(); ++i)
+	{
+		const FCrater& Crater = CraterList[i];
+		const double SurfaceRadius = SurfaceRadiusAt(Crater.Direction.X, Crater.Direction.Y, Crater.Direction.Z);
+		const FVector ViewCm = (Crater.Direction * (SurfaceRadius + 150.0)) * 100.0 + OSRMSAsteroidCentreWorldCm();
+		UE_LOG(LogOSRMSVoxel, Log, TEXT("Crater %d: radius %.0f m, depth %.0f m, camera position X=%.0f Y=%.0f Z=%.0f (cm)"),
+			i, Crater.Radius, Crater.Depth, ViewCm.X, ViewCm.Y, ViewCm.Z);
+	}
 }
 
 double FOSRMSVoxelWorld::SurfaceRadiusAt(double X, double Y, double Z) const

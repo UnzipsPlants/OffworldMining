@@ -174,11 +174,21 @@ struct FOSRMSProtectedBox
 	FVector HalfExtents = FVector::ZeroVector;
 };
 
+// Settings for broad, shallow craters. All lengths are in meters. Count 0 means no craters.
+struct FOSRMSCraterSettings
+{
+	int32 Count = 0;
+	double MinRadius = 100.0;
+	double MaxRadius = 600.0;
+	double MinDepth = 10.0;
+	double MaxDepth = 80.0;
+};
+
 class FOSRMSVoxelWorld
 {
 public:
 	// InShapeAmplitude 0 gives a perfect sphere. Higher gives an irregular shape (maximum 0.4).
-	explicit FOSRMSVoxelWorld(double InRadiusMeters = 5000.0, int32 InSeed = 1, double InShapeAmplitude = 0.0);
+	explicit FOSRMSVoxelWorld(double InRadiusMeters = 5000.0, int32 InSeed = 1, double InShapeAmplitude = 0.0, const FOSRMSCraterSettings& InCraters = FOSRMSCraterSettings());
 
 	static FOSRMSBlockCoord WorldMetersToBlock(const FVector& Meters);
 
@@ -223,6 +233,7 @@ private:
 	double ShapeAmplitude;
 	double RadiusMin;
 	double RadiusMax;
+	FOSRMSCraterSettings Craters;
 	double SlopeBound = 0.0;
 	int32 TotalRemoved = 0;
 	int32 EditVersion = 0;
