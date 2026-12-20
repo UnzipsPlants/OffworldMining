@@ -1,9 +1,54 @@
 #include "OSRMSVoxelWorld.h"
+#include "AsteroidDefinition.h"
 #include "HAL/IConsoleManager.h"
+#include "Misc/ConfigCacheIni.h"
+#include "UObject/UObjectGlobals.h"
 
+namespace
+{
+	// Builds the debug world from the starter asteroid Data Asset.
+	// The asset path is read from Config/DefaultGame.ini, section [OffworldMining], key StarterAsteroidPath.
+	// When the path is missing or the asset cannot be loaded, the earlier fixed values are used.
+	FOSRMSVoxelWorld MakeDebugWorld()
+	{
+		double Radius = 5000.0;
+		int32 Seed = 1;
+		double Amplitude = 0.12;
+		FOSRMSCraterSettings Craters;
+
+		FString AssetPath;
+		GConfig->GetString(TEXT("OffworldMining"), TEXT("StarterAsteroidPath"), AssetPath, GGameIni);
+
+		if (AssetPath.IsEmpty())
+		{
+			UE_LOG(LogOSRMSVoxel, Warning, TEXT("Debug world: no StarterAsteroidPath in DefaultGame.ini, using fixed values."));
+		}
+		else if (const UAsteroidDefinition* Definition = LoadObject<UAsteroidDefinition>(nullptr, *AssetPath))
+		{
+			Radius = Definition->RadiusMeters;
+			Seed = Definition->Seed;
+			Amplitude = Definition->ShapeAmplitude;
+			Craters.Count = Definition->BroadCraterCount;
+			Craters.MinRadius = Definition->BroadCraterRadiusRangeMeters.X;
+			Craters.MaxRadius = Definition->BroadCraterRadiusRangeMeters.Y;
+			Craters.MinDepth = Definition->BroadCraterDepthRangeMeters.X;
+			Craters.MaxDepth = Definition->BroadCraterDepthRangeMeters.Y;
+			UE_LOG(LogOSRMSVoxel, Log, TEXT("Debug world from Data Asset %s: radius %.1f, seed %d, shape amplitude %.3f, craters %d"),
+				*Definition->AsteroidName.ToString(), Radius, Seed, Amplitude, Craters.Count);
+		}
+		else
+		{
+			UE_LOG(LogOSRMSVoxel, Warning, TEXT("Debug world: Data Asset '%s' could not be loaded, using fixed values."), *AssetPath);
+		}
+
+		return FOSRMSVoxelWorld(Radius, Seed, Amplitude, Craters);
+	}
+}
+
+// This function must stay outside any namespace: other files link to it.
 FOSRMSVoxelWorld& OSRMSGetDebugVoxelWorld()
 {
-	static FOSRMSVoxelWorld World(5000.0, 1, 0.12);
+	static FOSRMSVoxelWorld World = MakeDebugWorld();
 	return World;
 }
 
