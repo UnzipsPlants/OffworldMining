@@ -389,8 +389,12 @@ void AOSRMSDevRunner::StartReport(const FString& ScenarioName, double DurationSe
 	{
 		Header += FString::Printf(TEXT("# cvar_r.VSync,%s\n"), *VSyncVar->GetString());
 	}
+	if (IConsoleVariable* GcVar = IConsoleManager::Get().FindConsoleVariable(TEXT("gc.TimeBetweenPurgingPendingKillObjects")))
+	{
+		Header += FString::Printf(TEXT("# cvar_gc.TimeBetweenPurgingPendingKillObjects,%s\n"), *GcVar->GetString());
+	}
 	Header += FString::Printf(TEXT("# engine_max_tick_rate,%.0f\n"), GEngine ? GEngine->GetMaxTickRate(0.01f) : 0.0f);
-	Header += TEXT("time_s,fps,frame_ms_avg,frame_ms_max,frames_over_33ms,frames_over_50ms,diggers,idle,walking,digging,to_hive,pending,claimed,dug_total,blocks_dug_per_s,delivered_E_per_s,digger_tick_ms_per_frame,request_target_ms_per_frame,request_target_calls_per_frame,request_target_failed_per_frame,manager_tick_ms_per_frame,chunk_rebuilds_per_s,actors,time_scale,removed_blocks,edit_memory_mb,known_blocks,known_memory_mb,process_memory_mb\n");
+	Header += TEXT("time_s,fps,frame_ms_avg,frame_ms_max,frames_over_33ms,frames_over_50ms,diggers,idle,walking,digging,to_hive,pending,claimed,available,dug_total,blocks_dug_per_s,delivered_E_per_s,digger_tick_ms_per_frame,request_target_ms_per_frame,request_target_calls_per_frame,request_target_failed_per_frame,manager_tick_ms_per_frame,chunk_rebuilds_per_s,actors,time_scale,removed_blocks,edit_memory_mb,known_blocks,known_memory_mb,process_memory_mb\n");
 	FFileHelper::SaveStringToFile(Header, *ReportPath, FFileHelper::EEncodingOptions::ForceUTF8WithoutBOM);
 
 	const double Now = FPlatformTime::Seconds();
@@ -457,6 +461,7 @@ void AOSRMSDevRunner::TakeSample(double NowSeconds)
 	{
 		S.Pending = Mgr->GetPendingCount();
 		S.Claimed = Mgr->GetClaimedCount();
+		S.Available = Mgr->GetAvailableCount();
 		S.DugTotal = Mgr->GetTotalDug();
 		S.TimeScale = Mgr->GetTimeScale();
 	}
@@ -487,9 +492,9 @@ void AOSRMSDevRunner::TakeSample(double NowSeconds)
 void AOSRMSDevRunner::AppendReportRow(const FDevSample& S) const
 {
 	AppendToFile(ReportPath, FString::Printf(
-		TEXT("%.0f,%.1f,%.2f,%.1f,%d,%d,%d,%d,%d,%d,%d,%d,%d,%lld,%.2f,%.1f,%.3f,%.3f,%.2f,%.2f,%.3f,%.1f,%d,%.0f,%d,%.1f,%lld,%.1f,%.0f\n"),
+		TEXT("%.0f,%.1f,%.2f,%.1f,%d,%d,%d,%d,%d,%d,%d,%d,%d,%d,%lld,%.2f,%.1f,%.3f,%.3f,%.2f,%.2f,%.3f,%.1f,%d,%.0f,%d,%.1f,%lld,%.1f,%.0f\n"),
 		S.TimeSeconds, S.Fps, S.FrameMsAvg, S.FrameMsMax, S.Slow33, S.Slow50,
-		S.Diggers, S.Idle, S.Moving, S.Digging, S.Dropoff, S.Pending, S.Claimed, S.DugTotal,
+		S.Diggers, S.Idle, S.Moving, S.Digging, S.Dropoff, S.Pending, S.Claimed, S.Available, S.DugTotal,
 		S.BlocksPerSecond, S.DeliveredPerSecond,
 		S.DiggerTickMs, S.RequestTargetMs, S.RequestCalls, S.RequestFailed, S.ManagerMs, S.ChunkRebuildsPerSecond,
 		S.Actors, S.TimeScale, S.Removed, S.EditMemoryMb, S.Known, S.KnownMemoryMb, S.ProcessMemoryMb));
@@ -703,6 +708,15 @@ void AOSRMSDevRunner::TickScenario(double NowSeconds)
 		UE_LOG(LogOSRMSVoxel, Log, TEXT("Scenario run %d of %d: %s"), ScenarioIndex + 1, ScenarioRuns.Num(), *Run.Name);
 		CancelQueues();
 		RunConsole(TEXT("OSRMS.Digger.Clear"));
+		if (Run.bResetTerrain)
+		{
+			OSRMSGetDebugVoxelWorld().ClearEdits();
+			for (TActorIterator<AOSRMSVoxelDebugChunk> It(GetWorld()); It; ++It)
+			{
+				It->Rebuild();
+			}
+			UE_LOG(LogOSRMSVoxel, Log, TEXT("Scenario: terrain edits cleared and the terrain rebuilt."));
+		}
 		RunConsole(TEXT("t.MaxFPS 1000"));
 		RunConsole(TEXT("r.VSync 0"));
 		RunConsole(*FString::Printf(TEXT("OSRMS.Digger.MaxCount %d"), FMath::Max(1000, Run.Diggers + 10)));
@@ -717,11 +731,11 @@ void AOSRMSDevRunner::TickScenario(double NowSeconds)
 		{
 			if (Run.bSealed)
 			{
-				QueueSealedBox(25, -5, Run.Side, Run.Side, 5, 10);
+				QueueSealedBox(25 + Run.OffsetX, -5, Run.Side, Run.Side, 5, 10);
 			}
 			else
 			{
-				QueueDigSurface(25, -5, Run.Side, Run.Side, 5);
+				QueueDigSurface(25 + Run.OffsetX, -5, Run.Side, Run.Side, 5);
 			}
 		}
 		ScenarioPhase = EScenarioPhase::WaitTasks;

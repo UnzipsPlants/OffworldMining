@@ -6,6 +6,7 @@
 #include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
 #include "OSRMSDevStats.h"
+#include "HAL/PlatformTime.h"
 
 namespace
 {
@@ -41,7 +42,6 @@ AOSRMSDigManager::AOSRMSDigManager()
 
 int32 AOSRMSDigManager::AddVolume(const FOSRMSBlockCoord& Min, const FIntVector& Size, int32* OutProtectedSkipped)
 {
-
 	const FOSRMSVoxelWorld& World = OSRMSGetDebugVoxelWorld();
 	int32 Added = 0;
 	for (int32 X = Min.X; X < Min.X + Size.X; ++X)
@@ -64,6 +64,10 @@ int32 AOSRMSDigManager::AddVolume(const FOSRMSBlockCoord& Min, const FIntVector&
 					continue;
 				}
 				Pending.Add(Coord);
+				if (IsExposed(Coord))
+				{
+					Available.Add(Coord);
+				}
 				++Added;
 			}
 		}
@@ -76,16 +80,141 @@ bool AOSRMSDigManager::RequestTarget(const FVector& FromMeters, FOSRMSBlockCoord
 	FOSRMSDevCounters& DevCounters = OSRMSGetDevCounters();
 	FOSRMSDevTimer DevTimer(DevCounters.RequestTargetSeconds);
 	++DevCounters.RequestTargetCalls;
+
+	FOSRMSBlockCoord BestBlock;
+	FVector BestStand = FVector::ZeroVector;
+	double BestDistance = 0.0;
+	bool bFound = false;
+
+	if (OSRMSDevUseOldTargetSearch())
+	{
+		bFound = FindBestTarget(Pending, FromMeters, BestBlock, BestStand, BestDistance, nullptr);
+	}
+	else
+	{
+		MaybeRebuildAvailable();
+		TArray<FOSRMSBlockCoord> Stale;
+		bFound = FindBestTarget(Available, FromMeters, BestBlock, BestStand, BestDistance, &Stale);
+		for (const FOSRMSBlockCoord& Old : Stale)
+		{
+			Available.Remove(Old);
+		}
+
+		if (OSRMSDevVerifyTargetSearch())
+		{
+			FOSRMSBlockCoord CheckBlock;
+			FVector CheckStand = FVector::ZeroVector;
+			double CheckDistance = 0.0;
+			const bool bCheckFound = FindBestTarget(Pending, FromMeters, CheckBlock, CheckStand, CheckDistance, nullptr);
+			const bool bSame = (bCheckFound == bFound) && (!bFound || FMath::IsNearlyEqual(CheckDistance, BestDistance, 1.0e-6));
+			if (!bSame && TargetSearchMismatches < 20)
+			{
+				++TargetSearchMismatches;
+				UE_LOG(LogOSRMSVoxel, Warning, TEXT("Target search mismatch: fast method %s (distance %.3f), full scan %s (distance %.3f)."),
+					bFound ? TEXT("found") : TEXT("nothing"), BestDistance,
+					bCheckFound ? TEXT("found") : TEXT("nothing"), CheckDistance);
+			}
+		}
+	}
+
+	if (!bFound)
+	{
+		++DevCounters.RequestTargetFailed;
+		return false;
+	}
+	Claimed.Add(BestBlock);
+	Available.Remove(BestBlock);
+	OutBlock = BestBlock;
+	OutStandMeters = BestStand;
+	return true;
+}
+
+void AOSRMSDigManager::ReleaseTarget(const FOSRMSBlockCoord& Block)
+{
+	Claimed.Remove(Block);
+	Pending.Remove(Block);
+	Available.Remove(Block);
+}
+
+void AOSRMSDigManager::OnBlockDug(const FOSRMSBlockCoord& Block)
+{
+	Claimed.Remove(Block);
+	Pending.Remove(Block);
+	Available.Remove(Block);
+	++OSRMSGetDevCounters().BlocksDug;
+	++TotalDug;
+	DirtyBlocks.Add(Block);
+
+	// The neighbours of a dug block now have a free face.
+	for (const FIntVector& Dir : GDirections)
+	{
+		const FOSRMSBlockCoord Neighbour(Block.X + Dir.X, Block.Y + Dir.Y, Block.Z + Dir.Z);
+		if (Pending.Contains(Neighbour) && !Claimed.Contains(Neighbour))
+		{
+			Available.Add(Neighbour);
+		}
+	}
+}
+
+bool AOSRMSDigManager::IsExposed(const FOSRMSBlockCoord& Block) const
+{
+	const FOSRMSVoxelWorld& World = OSRMSGetDebugVoxelWorld();
+	for (const FIntVector& Dir : GDirections)
+	{
+		const FOSRMSBlockCoord Neighbour(Block.X + Dir.X, Block.Y + Dir.Y, Block.Z + Dir.Z);
+		if (World.GetBlockState(Neighbour) != EOSRMSBlockState::Solid)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
+void AOSRMSDigManager::RebuildAvailable()
+{
+	Available.Reset();
+	for (const FOSRMSBlockCoord& Block : Pending)
+	{
+		if (!Claimed.Contains(Block) && IsExposed(Block))
+		{
+			Available.Add(Block);
+		}
+	}
+	LastAvailableRebuildSeconds = FPlatformTime::Seconds();
+}
+
+void AOSRMSDigManager::MaybeRebuildAvailable()
+{
+	if (Available.Num() > 0 || Pending.Num() <= Claimed.Num())
+	{
+		return;
+	}
+	if (FPlatformTime::Seconds() - LastAvailableRebuildSeconds < 1.0)
+	{
+		return;
+	}
+	RebuildAvailable();
+}
+
+bool AOSRMSDigManager::FindBestTarget(const TSet<FOSRMSBlockCoord>& Source, const FVector& FromMeters, FOSRMSBlockCoord& OutBlock, FVector& OutStandMeters, double& OutDistance, TArray<FOSRMSBlockCoord>* OutStale) const
+{
 	const FOSRMSVoxelWorld& World = OSRMSGetDebugVoxelWorld();
 	double BestDistance = 1.0e30;
 	bool bFound = false;
-	FOSRMSBlockCoord BestBlock;
-	FVector BestStand = FVector::ZeroVector;
 
-	for (const FOSRMSBlockCoord& Block : Pending)
+	for (const FOSRMSBlockCoord& Block : Source)
 	{
 		if (Claimed.Contains(Block))
 		{
+			if (OutStale)
+			{
+				OutStale->Add(Block);
+			}
+			continue;
+		}
+		if (OutStale && !Pending.Contains(Block))
+		{
+			OutStale->Add(Block);
 			continue;
 		}
 		for (const FIntVector& Dir : GDirections)
@@ -100,37 +229,14 @@ bool AOSRMSDigManager::RequestTarget(const FVector& FromMeters, FOSRMSBlockCoord
 			if (Distance < BestDistance)
 			{
 				BestDistance = Distance;
-				BestBlock = Block;
-				BestStand = Stand;
+				OutBlock = Block;
+				OutStandMeters = Stand;
 				bFound = true;
 			}
 		}
 	}
-
-	if (!bFound)
-	{
-		++DevCounters.RequestTargetFailed;
-		return false;
-	}
-	Claimed.Add(BestBlock);
-	OutBlock = BestBlock;
-	OutStandMeters = BestStand;
-	return true;
-}
-
-void AOSRMSDigManager::ReleaseTarget(const FOSRMSBlockCoord& Block)
-{
-	Claimed.Remove(Block);
-	Pending.Remove(Block);
-}
-
-void AOSRMSDigManager::OnBlockDug(const FOSRMSBlockCoord& Block)
-{
-	Claimed.Remove(Block);
-	Pending.Remove(Block);
-	++OSRMSGetDevCounters().BlocksDug;
-	++TotalDug;
-	DirtyBlocks.Add(Block);
+	OutDistance = BestDistance;
+	return bFound;
 }
 
 void AOSRMSDigManager::Deliver(const int32* Amounts)

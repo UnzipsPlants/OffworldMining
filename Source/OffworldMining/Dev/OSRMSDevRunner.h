@@ -51,6 +51,8 @@ public:
 		bool bIdle = false;
 		int32 Diggers = 100;
 		int32 Side = 40;
+		int32 OffsetX = 0;
+		bool bResetTerrain = true;
 		float TimeScale = 1.0f;
 		double Seconds = 30.0;
 	};
@@ -83,6 +85,7 @@ private:
 		int32 Dropoff = 0;
 		int32 Pending = 0;
 		int32 Claimed = 0;
+		int32 Available = 0;
 		int64 DugTotal = 0;
 		double BlocksPerSecond = 0.0;
 		double DeliveredPerSecond = 0.0;

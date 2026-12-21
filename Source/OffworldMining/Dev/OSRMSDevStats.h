@@ -39,3 +39,6 @@ bool OSRMSDevIsolateNoChunkRebuild();
 bool OSRMSDevIsolateHideDiggers();
 bool OSRMSDevIsolateHideTerrain();
 FString OSRMSDevDescribeIsolation();
+
+bool OSRMSDevUseOldTargetSearch();
+bool OSRMSDevVerifyTargetSearch();
