@@ -37,6 +37,16 @@ namespace
 		TEXT("1 = the terrain chunks are hidden. Measures the cost of drawing the terrain."),
 		ECVF_Default);
 
+	TAutoConsoleVariable<int32> CVarIsolateOldTargetSearch(
+		TEXT("OSRMS.Dev.Isolate.OldTargetSearch"), 0,
+		TEXT("1 = target search scans all pending blocks (the original method). For comparing before and after Part 5."),
+		ECVF_Default);
+
+	TAutoConsoleVariable<int32> CVarVerifyTargetSearch(
+		TEXT("OSRMS.Dev.Verify.TargetSearch"), 0,
+		TEXT("1 = every target search is also done with the original method and compared. Differences are logged as warnings."),
+		ECVF_Default);
+
 	bool IsSwitchedOn(const TAutoConsoleVariable<int32>& Variable)
 	{
 		return AOSRMSDevRunner::IsDevEnabled() && Variable.GetValueOnGameThread() != 0;
@@ -52,6 +62,8 @@ namespace
 				CVarIsolateNoChunkRebuild.AsVariable()->Set(TEXT("0"), ECVF_SetByConsole);
 				CVarIsolateHideDiggers.AsVariable()->Set(TEXT("0"), ECVF_SetByConsole);
 				CVarIsolateHideTerrain.AsVariable()->Set(TEXT("0"), ECVF_SetByConsole);
+				CVarIsolateOldTargetSearch.AsVariable()->Set(TEXT("0"), ECVF_SetByConsole);
+				CVarVerifyTargetSearch.AsVariable()->Set(TEXT("0"), ECVF_SetByConsole);
 			}));
 }
 #endif
@@ -101,6 +113,24 @@ bool OSRMSDevIsolateHideTerrain()
 #endif
 }
 
+bool OSRMSDevUseOldTargetSearch()
+{
+#if UE_BUILD_SHIPPING
+	return false;
+#else
+	return IsSwitchedOn(CVarIsolateOldTargetSearch);
+#endif
+}
+
+bool OSRMSDevVerifyTargetSearch()
+{
+#if UE_BUILD_SHIPPING
+	return false;
+#else
+	return IsSwitchedOn(CVarVerifyTargetSearch);
+#endif
+}
+
 FString OSRMSDevDescribeIsolation()
 {
 	FString Text;
@@ -109,5 +139,7 @@ FString OSRMSDevDescribeIsolation()
 	if (OSRMSDevIsolateNoChunkRebuild()) { Text += TEXT("NoChunkRebuild "); }
 	if (OSRMSDevIsolateHideDiggers()) { Text += TEXT("HideDiggers "); }
 	if (OSRMSDevIsolateHideTerrain()) { Text += TEXT("HideTerrain "); }
+	if (OSRMSDevUseOldTargetSearch()) { Text += TEXT("OldTargetSearch "); }
+	if (OSRMSDevVerifyTargetSearch()) { Text += TEXT("VerifyTargetSearch "); }
 	return Text.IsEmpty() ? FString(TEXT("none")) : Text.TrimEnd();
 }

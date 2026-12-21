@@ -177,6 +177,9 @@ static FAutoConsoleCommandWithWorldAndArgs GOSRMSDevScenario(
 				Options += Args[i] + TEXT(" ");
 			}
 
+			int32 ResetTerrainValue = 1;
+			FParse::Value(*Options, TEXT("ResetTerrain="), ResetTerrainValue);
+
 			TArray<AOSRMSDevRunner::FScenarioRun> Runs;
 			if (Kind == TEXT("scale") || Kind == TEXT("idle"))
 			{
@@ -189,6 +192,8 @@ static FAutoConsoleCommandWithWorldAndArgs GOSRMSDevScenario(
 				FParse::Value(*Options, TEXT("TimeScale="), SeriesTimeScale);
 				FParse::Value(*Options, TEXT("Seconds="), SeriesSeconds);
 				FParse::Value(*Options, TEXT("Side="), SeriesSide);
+				int32 BaseOffsetX = 0;
+				FParse::Value(*Options, TEXT("OffsetX="), BaseOffsetX);
 
 				TArray<FString> Parts;
 				CountsText.ParseIntoArray(Parts, TEXT("+"), true);
@@ -201,6 +206,8 @@ static FAutoConsoleCommandWithWorldAndArgs GOSRMSDevScenario(
 					Run.TimeScale = FMath::Max(SeriesTimeScale, 1.0f);
 					Run.Seconds = FMath::Clamp(double(SeriesSeconds), 5.0, 3600.0);
 					Run.Name = FString::Printf(TEXT("%s%d"), *Kind, Run.Diggers);
+					Run.OffsetX = BaseOffsetX;
+					Run.bResetTerrain = (ResetTerrainValue != 0);
 					Runs.Add(Run);
 				}
 			}
@@ -216,6 +223,8 @@ static FAutoConsoleCommandWithWorldAndArgs GOSRMSDevScenario(
 				FParse::Value(*Options, TEXT("Side="), Run.Side);
 				FParse::Value(*Options, TEXT("TimeScale="), Run.TimeScale);
 				FParse::Value(*Options, TEXT("Seconds="), Seconds);
+				FParse::Value(*Options, TEXT("OffsetX="), Run.OffsetX);
+				Run.bResetTerrain = (ResetTerrainValue != 0);
 				Run.Diggers = FMath::Clamp(Run.Diggers, 1, 100000);
 				Run.Side = FMath::Clamp(Run.Side, 4, 400);
 				Run.TimeScale = FMath::Max(Run.TimeScale, 1.0f);

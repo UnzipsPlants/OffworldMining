@@ -35,12 +35,22 @@ public:
 	static int32 GetMaxDiggers();
 	int32 GetPendingCount() const { return Pending.Num(); }
 	int32 GetClaimedCount() const { return Claimed.Num(); }
+	int32 GetAvailableCount() const { return Available.Num(); }
 	int32 GetTotalDug() const { return TotalDug; }
 	void LogStatus() const;
 
 private:
 	TSet<FOSRMSBlockCoord> Pending;
 	TSet<FOSRMSBlockCoord> Claimed;
+	// Pending blocks that nobody has claimed and that have at least one free face.
+	TSet<FOSRMSBlockCoord> Available;
+	double LastAvailableRebuildSeconds = 0.0;
+	int32 TargetSearchMismatches = 0;
+
+	bool IsExposed(const FOSRMSBlockCoord& Block) const;
+	void RebuildAvailable();
+	void MaybeRebuildAvailable();
+	bool FindBestTarget(const TSet<FOSRMSBlockCoord>& Source, const FVector& FromMeters, FOSRMSBlockCoord& OutBlock, FVector& OutStandMeters, double& OutDistance, TArray<FOSRMSBlockCoord>* OutStale) const;
 	TArray<FOSRMSBlockCoord> DirtyBlocks;
 	int64 StockE[OSRMSVoxelConstants::ResourceCount] = {};
 	int32 TotalDug = 0;
