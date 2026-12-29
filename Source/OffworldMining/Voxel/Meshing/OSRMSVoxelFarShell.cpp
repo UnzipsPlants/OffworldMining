@@ -33,9 +33,6 @@ void AOSRMSVoxelFarShell::Build(const FOSRMSVoxelWorld& World, int32 Segments)
 {
 	const int32 LonCount = Segments;
 	const int32 LatCount = Segments / 2;
-	const double RMin = World.GetMinSurfaceRadius();
-	const double RMax = World.GetMaxSurfaceRadius();
-	const double Span = FMath::Max(RMax - RMin, 1.0);
 
 	TArray<FVector> Vertices;
 	TArray<FVector> Dirs;
@@ -61,16 +58,16 @@ void AOSRMSVoxelFarShell::Build(const FOSRMSVoxelWorld& World, int32 Segments)
 			const double Phi = 2.0 * UE_DOUBLE_PI * U;
 			const FVector Dir(FMath::Sin(Theta) * FMath::Cos(Phi), FMath::Sin(Theta) * FMath::Sin(Phi), FMath::Cos(Theta));
 
-			// The shell lies 4 m below the surface so it stays hidden behind the loaded chunks.
+			// The shell lies 1 m below the surface. M_FarShell hides it close to the camera, where the chunks are loaded.
 			const double SurfaceR = World.GetSurfaceRadius(Dir);
-			Vertices.Add(Dir * ((SurfaceR - 4.0) * 100.0));
+			Vertices.Add(Dir * ((SurfaceR - 1.0) * 100.0));
 			Dirs.Add(Dir);
 			UV0.Add(FVector2D(U, V));
 
 			const uint32 H = HashCombine(::GetTypeHash(Lat), ::GetTypeHash(Lon % LonCount));
 			const float Noise = float(H & 0xFFFF) / 65535.0f;
-			const float Height = float((SurfaceR - RMin) / Span);
-			FLinearColor Colour = FLinearColor(0.16f, 0.15f, 0.14f, 1.0f) * (0.70f + 0.50f * Height + 0.06f * Noise);
+			// Average colour of the default block composition, matching the near terrain.
+			FLinearColor Colour = FLinearColor(0.231f, 0.202f, 0.187f, 1.0f) * (0.97f + 0.06f * Noise);
 			Colour.A = 1.0f;
 			Colors.Add(Colour);
 		}

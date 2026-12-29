@@ -3,6 +3,7 @@
 #include "OSRMSDigger.h"
 #include "OSRMSDigManager.h"
 #include "OSRMSRobotPlaceholder.h"
+#include "OSRMSVoxelFarShell.h"
 #include "OSRMSVoxelStreamer.h"
 #include "OSRMSVoxelWorld.h"
 #include "Components/SceneComponent.h"
@@ -72,6 +73,21 @@ namespace
 		if (AOSRMSVoxelStreamer* Streamer = World->SpawnActor<AOSRMSVoxelStreamer>(FVector::ZeroVector, FRotator::ZeroRotator, Params))
 		{
 			Streamer->Configure(4, 2);
+		}
+	}
+
+	// Low detail view of the whole asteroid, so the horizon is filled beyond the loaded chunks.
+	void EnsureFarShell(UWorld* World, const FOSRMSVoxelWorld& Voxel)
+	{
+		for (TActorIterator<AOSRMSVoxelFarShell> It(World); It; ++It)
+		{
+			return;
+		}
+		FActorSpawnParameters Params;
+		Params.ObjectFlags |= RF_Transient;
+		if (AOSRMSVoxelFarShell* Shell = World->SpawnActor<AOSRMSVoxelFarShell>(OSRMSAsteroidCentreWorldCm(), FRotator::ZeroRotator, Params))
+		{
+			Shell->Build(Voxel, 360);
 		}
 	}
 }
@@ -202,6 +218,7 @@ bool AOSRMSStartZone::Place()
 	}
 
 	EnsureStreamer(World);
+	EnsureFarShell(World, Voxel);
 
 	bPlaced = true;
 	LogStatus();
