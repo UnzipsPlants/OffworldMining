@@ -138,5 +138,105 @@ void AOSRMSVoxelFarShell::Build(const FOSRMSVoxelWorld& World, int32 Segments)
 	{
 		Mesh->SetMaterial(0, Material);
 	}
-	UE_LOG(LogOSRMSVoxel, Log, TEXT("Far view built: %d segments, %d faces."), Segments, LonCount * LatCount);
+	// Rocks in the distance. M_FarShell hides them close to the camera, where the real rocks are loaded.
+	constexpr double RockRange = 800.0;      // meters from the start point
+	constexpr double SmallRockRange = 300.0; // beyond this only rocks of 2 m and larger
+	TArray<FVector4> Rocks;
+	World.GetRocksNearTop(RockRange, Rocks);
+
+	// Height of the far surface in meters at a direction, so the rocks rest on what is drawn.
+	auto ShellRadius = [&](const FVector& Dir)
+		{
+			const double Theta = FMath::Acos(FMath::Clamp(Dir.Z, -1.0, 1.0));
+			const double LatPos = FMath::Pow(Theta / UE_DOUBLE_PI, 1.0 / 1.6) * LatCount;
+			double Phi = FMath::Atan2(Dir.Y, Dir.X);
+			if (Phi < 0.0)
+			{
+				Phi += 2.0 * UE_DOUBLE_PI;
+			}
+			const double LonPos = Phi / (2.0 * UE_DOUBLE_PI) * LonCount;
+			const int32 Lat = FMath::Clamp(FMath::FloorToInt32(LatPos), 0, LatCount - 1);
+			const int32 Lon = FMath::Clamp(FMath::FloorToInt32(LonPos), 0, LonCount - 1);
+			const double Tv = LatPos - Lat;
+			const double Tu = LonPos - Lon;
+			auto At = [&](int32 La, int32 Lo) { return Vertices[La * (LonCount + 1) + Lo].Size() / 100.0; };
+			return FMath::Lerp(FMath::Lerp(At(Lat, Lon), At(Lat, Lon + 1), Tu), FMath::Lerp(At(Lat + 1, Lon), At(Lat + 1, Lon + 1), Tu), Tv);
+		};
+
+	// Corners and faces of an icosahedron.
+	const double G = 1.618033988749895;
+	const FVector Ico[12] =
+	{
+		FVector(-1, G, 0), FVector(1, G, 0), FVector(-1, -G, 0), FVector(1, -G, 0),
+		FVector(0, -1, G), FVector(0, 1, G), FVector(0, -1, -G), FVector(0, 1, -G),
+		FVector(G, 0, -1), FVector(G, 0, 1), FVector(-G, 0, -1), FVector(-G, 0, 1)
+	};
+	static const int32 IcoFaces[20][3] =
+	{
+		{0,11,5}, {0,5,1}, {0,1,7}, {0,7,10}, {0,10,11}, {1,5,9}, {5,11,4}, {11,10,2}, {10,7,6}, {7,1,8},
+		{3,9,4}, {3,4,2}, {3,2,6}, {3,6,8}, {3,8,9}, {4,9,5}, {2,4,11}, {6,2,10}, {8,6,7}, {9,8,1}
+	};
+
+	TArray<FVector> RockVertices;
+	TArray<FVector> RockNormals;
+	TArray<FVector2D> RockUV;
+	TArray<FLinearColor> RockColors;
+	TArray<int32> RockTriangles;
+	int32 RockCount = 0;
+	for (const FVector4& Rock : Rocks)
+	{
+		const FVector Position(Rock.X, Rock.Y, Rock.Z);
+		const FVector Up = Position.GetSafeNormal();
+		const double Radius = Rock.W;
+		if (Radius < 1.0 && FVector2D(Position.X, Position.Y).Size() > SmallRockRange)
+		{
+			continue;
+		}
+		++RockCount;
+		const FVector Centre = Up * ((ShellRadius(Up) + 0.4 + 0.3 * Radius) * 100.0);
+		FRandomStream Random(FMath::RoundToInt32(Position.X * 7.0 + Position.Y * 131.0));
+		FVector Side;
+		FVector Other;
+		Up.FindBestAxisVectors(Side, Other);
+		FVector Corners[12];
+		for (int32 i = 0; i < 12; ++i)
+		{
+			const FVector D = Ico[i].GetSafeNormal();
+			const double Reach = Radius * 100.0 * (0.8 + 0.35 * Random.FRand());
+			Corners[i] = Centre + (Side * D.X + Other * D.Y + Up * (D.Z * 0.75)) * Reach;
+		}
+		FLinearColor Colour = FLinearColor(0.231f, 0.202f, 0.187f, 1.0f) * (0.92f + 0.16f * Random.FRand()) * World.GetCraterShade(Up);
+		Colour.A = 1.0f;
+		for (const int32(&Face)[3] : IcoFaces)
+		{
+			const FVector P0 = Corners[Face[0]];
+			FVector P1 = Corners[Face[1]];
+			FVector P2 = Corners[Face[2]];
+			const FVector Outward = (P0 + P1 + P2) / 3.0 - Centre;
+			if (FVector::DotProduct(FVector::CrossProduct(P1 - P0, P2 - P0), Outward) > 0.0)
+			{
+				Swap(P1, P2);
+			}
+			const FVector Normal = -FVector::CrossProduct(P1 - P0, P2 - P0).GetSafeNormal();
+			const int32 First = RockVertices.Num();
+			RockVertices.Append({ P0, P1, P2 });
+			for (int32 i = 0; i < 3; ++i)
+			{
+				RockTriangles.Add(First + i);
+				RockNormals.Add(Normal);
+				RockUV.Add(FVector2D::ZeroVector);
+				RockColors.Add(Colour);
+			}
+		}
+	}
+	if (RockVertices.Num() > 0)
+	{
+		Mesh->CreateMeshSection_LinearColor(1, RockVertices, RockTriangles, RockNormals, RockUV, RockColors, TArray<FProcMeshTangent>(), false);
+		if (UMaterialInterface* Material = GetShellMaterial())
+		{
+			Mesh->SetMaterial(1, Material);
+		}
+	}
+
+	UE_LOG(LogOSRMSVoxel, Log, TEXT("Far view built: %d segments, %d faces, %d rocks."), Segments, LonCount * LatCount, RockCount);
 }

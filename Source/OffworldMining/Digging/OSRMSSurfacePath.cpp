@@ -6,6 +6,26 @@ namespace
 	constexpr double BodyHalfHeight = 0.5;   // meters
 	constexpr int32 MaxExpandedCells = 60000; // search limit, so one search cannot stall the game
 	constexpr int32 NearestRadius = 4;        // cells searched around a start or goal that is not walkable
+	constexpr double RobotHalfWidth = 0.5;    // meters, kept free around blocked boxes
+	constexpr double AvoidRadius = 1.2;       // meters around another robot
+	constexpr double AvoidCost = 30.0;        // a detour up to about this many meters counts as room to go around
+
+	TArray<FOSRMSProtectedBox> GBlockedBoxes;
+
+	bool IsBlocked(const FVector& P)
+	{
+		for (const FOSRMSProtectedBox& Box : GBlockedBoxes)
+		{
+			const FVector Delta = P - Box.Centre;
+			if (FMath::Abs(FVector::DotProduct(Delta, Box.AxisX)) < Box.HalfExtents.X + RobotHalfWidth
+				&& FMath::Abs(FVector::DotProduct(Delta, Box.AxisY)) < Box.HalfExtents.Y + RobotHalfWidth
+				&& FMath::Abs(FVector::DotProduct(Delta, Box.AxisZ)) < Box.HalfExtents.Z + RobotHalfWidth)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
 
 	// Remembers which cells are solid during one search.
 	struct FSolidCache
@@ -26,7 +46,7 @@ namespace
 		// A robot can be in an air cell that touches rock on any side, edge or corner.
 		bool IsWalkable(const FIntVector& C)
 		{
-			if (IsSolid(C))
+			if (IsSolid(C) || IsBlocked(FVector(double(C.X) + 0.5, double(C.Y) + 0.5, double(C.Z) + 0.5)))
 			{
 				return false;
 			}
@@ -158,7 +178,18 @@ FOSRMSPathPoint OSRMSSurfacePath::SnapToSurface(const FOSRMSVoxelWorld& World, c
 	return Point;
 }
 
-bool OSRMSSurfacePath::FindPath(const FOSRMSVoxelWorld& World, const FVector& From, const FVector& To, TArray<FOSRMSPathPoint>& OutPath)
+void OSRMSSurfacePath::AddBlockedBox(const FOSRMSProtectedBox& Box)
+{
+	GBlockedBoxes.Add(Box);
+}
+
+void OSRMSSurfacePath::ClearBlockedBoxes()
+{
+	GBlockedBoxes.Reset();
+}
+
+bool OSRMSSurfacePath::FindPath(const FOSRMSVoxelWorld& World, const FVector& From, const FVector& To, TArray<FOSRMSPathPoint>& OutPath,
+	const TArray<FVector>* Avoid)
 {
 	OutPath.Reset();
 	FSolidCache Cache(World);
@@ -236,7 +267,18 @@ bool OSRMSSurfacePath::FindPath(const FOSRMSVoxelWorld& World, const FVector& Fr
 						continue;
 					}
 
-					const double NextCost = Cost + FMath::Sqrt(double(Axes));
+					double NextCost = Cost + FMath::Sqrt(double(Axes));
+					if (Avoid)
+					{
+						for (const FVector& Other : *Avoid)
+						{
+							if (FVector::DistSquared(CellCentre(Next), Other) < AvoidRadius * AvoidRadius)
+							{
+								NextCost += AvoidCost / 3.0; // a robot covers about three cells of a route
+								break;
+							}
+						}
+					}
 					if (const int32* Known = Index.Find(Next))
 					{
 						FNode& Node = Nodes[*Known];

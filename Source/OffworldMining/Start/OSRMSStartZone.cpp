@@ -3,6 +3,7 @@
 #include "OSRMSDigger.h"
 #include "OSRMSDigManager.h"
 #include "OSRMSRobotPlaceholder.h"
+#include "OSRMSSurfacePath.h"
 #include "OSRMSVoxelFarShell.h"
 #include "OSRMSVoxelStreamer.h"
 #include "OSRMSVoxelWorld.h"
@@ -179,6 +180,21 @@ bool AOSRMSStartZone::Place()
 	const FVector BuilderStart = GroundPoint(BaseCentre + HiveForward * RobotForward + HiveRight * RobotSideOffsetMeters);
 	DropoffMeters = GroundPoint(BaseCentre + HiveForward * (HiveLengthMeters * 0.5 + DropoffDistanceMeters));
 
+	// Robot routes go around the HIVE and the standing Builder.
+	OSRMSSurfacePath::ClearBlockedBoxes();
+	FOSRMSProtectedBox HiveBlock;
+	HiveBlock.AxisX = HiveForward;
+	HiveBlock.AxisY = HiveRight;
+	HiveBlock.AxisZ = HiveUp;
+	// Extends 1 m below the base, so no route leads under the HIVE where the ground is uneven.
+	HiveBlock.Centre = HiveCentreMeters - HiveUp * 0.5;
+	HiveBlock.HalfExtents = FVector(HiveLengthMeters * 0.5, HiveWidthMeters * 0.5, HiveHeightMeters * 0.5 + 0.5);
+	OSRMSSurfacePath::AddBlockedBox(HiveBlock);
+	FOSRMSProtectedBox BuilderBlock = HiveBlock;
+	BuilderBlock.Centre = BuilderStart;
+	BuilderBlock.HalfExtents = BuilderScale * 0.5;
+	OSRMSSurfacePath::AddBlockedBox(BuilderBlock);
+
 	FActorSpawnParameters Params;
 	Params.ObjectFlags |= RF_Transient;
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
@@ -236,6 +252,7 @@ void AOSRMSStartZone::Clear()
 	}
 	Spawned.Reset();
 	OSRMSGetDebugVoxelWorld().ClearProtectedBoxes();
+	OSRMSSurfacePath::ClearBlockedBoxes();
 	bPlaced = false;
 }
 

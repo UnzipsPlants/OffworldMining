@@ -214,6 +214,8 @@ public:
 	// Field value for the smooth surface: 0.5 lies on the surface, higher is rock, lower is air.
 	double GetSurfaceField(const FOSRMSBlockCoord& Coord) const;
 	double GetBaseRadius() const { return RadiusMeters; }
+	// Rocks within RangeMeters of the start point (+Z). X, Y, Z = centre in meters, W = radius.
+	void GetRocksNearTop(double RangeMeters, TArray<FVector4>& OutRocks) const;
 
 	int32 GetRemovedCount() const { return TotalRemoved; }
 	int32 GetEditVersion() const { return EditVersion; }

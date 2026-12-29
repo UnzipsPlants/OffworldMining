@@ -533,7 +533,8 @@ namespace
 namespace
 {
 	// Rocks on the surface. They are solid blocks, so they can be mined.
-	constexpr double RockCellMeters = 14.14;      // about one rock per 200 m2
+	constexpr double RockCellMeters = 14.14;      // grid of one candidate rock per 200 m2
+	constexpr double RockKeepShare = 0.7;         // share of the candidates used: about one rock per 290 m2
 	constexpr double RockMinRadius = 0.75;        // diameter 1.5 m
 	constexpr double RockMaxRadius = 4.0;         // diameter 8 m
 	constexpr double RockClearMeters = 20.0;      // no rocks around the HIVE and the robot start positions
@@ -577,7 +578,8 @@ FVector4 FOSRMSVoxelWorld::GetRockCell(const FIntVector& Cell) const
 		const double Radius = FMath::Lerp(RockMinRadius, RockMaxRadius, Size * Size * Size);
 		const double FromStart = FMath::Acos(FMath::Clamp(Up.Z, -1.0, 1.0)) * RadiusMeters;
 
-		if (bInCell && FromStart > RockClearMeters + Radius)
+		if (bInCell && FromStart > RockClearMeters + Radius
+			&& Unit(HashCell(Cell.X, Cell.Y, Cell.Z, Seed, 46)) < RockKeepShare)
 		{
 			const FVector Centre = Up * (Ground + RockSink * Radius);
 			Rock = FVector4(Centre.X, Centre.Y, Centre.Z, Radius);
@@ -586,6 +588,44 @@ FVector4 FOSRMSVoxelWorld::GetRockCell(const FIntVector& Cell) const
 
 	RockCells.Add(Cell, Rock);
 	return Rock;
+}
+
+void FOSRMSVoxelWorld::GetRocksNearTop(double RangeMeters, TArray<FVector4>& OutRocks) const
+{
+	OutRocks.Reset();
+	if (ShapeAmplitude <= 0.0)
+	{
+		return;
+	}
+	const int32 Cells = FMath::CeilToInt32(RangeMeters / RockCellMeters);
+	for (int32 X = -Cells; X <= Cells; ++X)
+	{
+		for (int32 Y = -Cells; Y <= Cells; ++Y)
+		{
+			const double Px = (double(X) + 0.5) * RockCellMeters;
+			const double Py = (double(Y) + 0.5) * RockCellMeters;
+			if (Px * Px + Py * Py > RangeMeters * RangeMeters)
+			{
+				continue;
+			}
+			// Find the height of the surface above this column of cells.
+			double Pz = RadiusMeters;
+			for (int32 i = 0; i < 4; ++i)
+			{
+				const double Radius = SurfaceRadiusAt(Px, Py, Pz);
+				Pz = FMath::Sqrt(FMath::Max(Radius * Radius - Px * Px - Py * Py, 0.0));
+			}
+			const int32 Z = FMath::FloorToInt32(Pz / RockCellMeters);
+			for (int32 Dz = -1; Dz <= 1; ++Dz)
+			{
+				const FVector4 Rock = GetRockCell(FIntVector(X, Y, Z + Dz));
+				if (Rock.W > 0.0)
+				{
+					OutRocks.Add(Rock);
+				}
+			}
+		}
+	}
 }
 
 double FOSRMSVoxelWorld::RockDepth(const FVector& Position) const

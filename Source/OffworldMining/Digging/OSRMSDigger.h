@@ -33,10 +33,19 @@ public:
 	int32 GetLoadTotal() const;
 	FVector GetPositionMeters() const { return PositionMeters; }
 	EOSRMSDiggerState GetState() const { return State; }
+	// True while the Digger is walking and not waiting for another robot.
+	bool IsWalking() const;
 
 private:
 	void SetPose(const FVector& Meters, const FVector& LookDirection);
 	bool MoveTowards(const FVector& Goal, double Dt);
+	// Handles other Diggers on the route. Returns false if this Digger has to wait.
+	bool CheckOtherDiggers(const FVector& Goal, double Dt);
+	AOSRMSDigger* FindBlocker() const;
+	bool IsCarriedOver() const;
+	bool HasHeadroomOver(const AOSRMSDigger& Other) const;
+	bool MayClimbOver(const AOSRMSDigger& Other) const;
+	void UpdateLift(double Dt);
 	void FinishDig(AOSRMSDigManager* Mgr);
 
 	static constexpr double MoveSpeedMetersPerSecond = 2.0; // temporary
@@ -56,6 +65,13 @@ private:
 	int32 PathIndex = 0;
 	FVector PathGoal = FVector::ZeroVector;
 	bool bHasPath = false;
+	// Walking over other Diggers.
+	TWeakObjectPtr<AOSRMSDigger> PassTarget;
+	FVector Heading = FVector(1.0, 0.0, 0.0);
+	double Lift = 0.0;            // meters above the surface path while walking over another Digger
+	double ReplanCooldown = 0.0;  // real seconds
+	double StuckSeconds = 0.0;
+	bool bWaiting = false;
 	FOSRMSBlockCoord Target;
 	FVector StandMeters = FVector::ZeroVector;
 	double DigProgress = 0.0;

@@ -20,5 +20,11 @@ namespace OSRMSSurfacePath
 	FOSRMSPathPoint SnapToSurface(const FOSRMSVoxelWorld& World, const FVector& Position);
 
 	// Shortest route over the surfaces from From to To. Returns false if no route was found.
-	bool FindPath(const FOSRMSVoxelWorld& World, const FVector& From, const FVector& To, TArray<FOSRMSPathPoint>& OutPath);
+	// Positions in Avoid (other robots) are only used when going around would be a much longer way.
+	bool FindPath(const FOSRMSVoxelWorld& World, const FVector& From, const FVector& To, TArray<FOSRMSPathPoint>& OutPath,
+		const TArray<FVector>* Avoid = nullptr);
+
+	// Boxes no route may pass through (HIVE and standing robots). The routes go around them.
+	void AddBlockedBox(const FOSRMSProtectedBox& Box);
+	void ClearBlockedBoxes();
 }
