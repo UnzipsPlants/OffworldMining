@@ -3,6 +3,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
 #include "OSRMSVoxelWorld.h"
+#include "OSRMSSurfacePath.h"
 #include "OSRMSDigger.generated.h"
 
 class AOSRMSDigManager;
@@ -48,6 +49,13 @@ private:
 	TWeakObjectPtr<AOSRMSDigManager> Manager;
 	EOSRMSDiggerState State = EOSRMSDiggerState::Idle;
 	FVector PositionMeters = FVector::ZeroVector;
+	// Direction away from the floor, wall or ceiling the Digger holds on to.
+	FVector SurfaceNormal = FVector(0.0, 0.0, 1.0);
+	// Route to the current goal over the surfaces.
+	TArray<FOSRMSPathPoint> Path;
+	int32 PathIndex = 0;
+	FVector PathGoal = FVector::ZeroVector;
+	bool bHasPath = false;
 	FOSRMSBlockCoord Target;
 	FVector StandMeters = FVector::ZeroVector;
 	double DigProgress = 0.0;

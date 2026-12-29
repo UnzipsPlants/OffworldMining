@@ -51,7 +51,8 @@ void AOSRMSVoxelFarShell::Build(const FOSRMSVoxelWorld& World, int32 Segments)
 	for (int32 Lat = 0; Lat <= LatCount; ++Lat)
 	{
 		const double V = double(Lat) / double(LatCount);
-		const double Theta = UE_DOUBLE_PI * V;
+		// More rings near the start point (V = 0), so the near craters keep their shape.
+		const double Theta = UE_DOUBLE_PI * FMath::Pow(V, 1.6);
 		for (int32 Lon = 0; Lon <= LonCount; ++Lon)
 		{
 			const double U = double(Lon) / double(LonCount);
@@ -67,7 +68,7 @@ void AOSRMSVoxelFarShell::Build(const FOSRMSVoxelWorld& World, int32 Segments)
 			const uint32 H = HashCombine(::GetTypeHash(Lat), ::GetTypeHash(Lon % LonCount));
 			const float Noise = float(H & 0xFFFF) / 65535.0f;
 			// Average colour of the default block composition, matching the near terrain.
-			FLinearColor Colour = FLinearColor(0.231f, 0.202f, 0.187f, 1.0f) * (0.97f + 0.06f * Noise);
+			FLinearColor Colour = FLinearColor(0.231f, 0.202f, 0.187f, 1.0f) * (0.97f + 0.06f * Noise) * World.GetCraterShade(Dir);
 			Colour.A = 1.0f;
 			Colors.Add(Colour);
 		}

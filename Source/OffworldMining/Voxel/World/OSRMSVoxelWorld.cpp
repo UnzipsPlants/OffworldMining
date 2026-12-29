@@ -412,6 +412,223 @@ namespace
 		}
 		return Dip;
 	}
+
+	// Fixed craters around the start point (+Z), so they are visible from the HIVE.
+	// They are calculated exactly instead of through the shape table, which is too coarse for them.
+	struct FNearCrater
+	{
+		double AngleDegrees;   // direction from the HIVE, 0 = +X
+		double Radius;         // meters, centre to rim crest
+		double EdgeDistance;   // meters from the start point to the rim crest
+		double Depth;          // meters from rim crest to floor
+		double RimHeight;      // meters above the surrounding ground
+	};
+
+	constexpr FNearCrater GNearCraters[] =
+	{
+		{ 0.0, 25.0, 20.0,  7.5, 2.0 },
+		{ 72.0, 35.0, 35.0, 10.5, 3.0 },
+		{ 144.0, 45.0, 30.0, 13.5, 3.5 },
+		{ 216.0, 60.0, 60.0, 18.0, 4.5 },
+		{ 288.0, 80.0, 90.0, 24.0, 5.0 },
+	};
+
+	// Limits of the near craters, used to classify chunks.
+	constexpr double NearMaxDepth = 26.0;
+	constexpr double NearMaxRim = 8.0;
+	constexpr double NearMaxSlope = 0.9;
+	// No near crater reaches further than this from the start point.
+	constexpr double NearZoneMeters = 500.0;
+	// The ground stays untouched inside the first value and gets the full crater shape outside the second.
+	constexpr double NearFlatMeters = 8.0;
+	constexpr double NearFullMeters = 18.0;
+
+	// Position of direction (X, Y, Z) on a flat map around the start point, in meters.
+	bool ToNearMap(double X, double Y, double Z, double BaseRadius, FVector2D& OutPoint, double& OutDistance)
+	{
+		const FVector D = FVector(X, Y, Z).GetSafeNormal();
+		if (D.Z < FMath::Cos(NearZoneMeters / BaseRadius))
+		{
+			return false;
+		}
+		OutDistance = FMath::Acos(FMath::Clamp(D.Z, -1.0, 1.0)) * BaseRadius;
+		const double Heading = FMath::Atan2(D.Y, D.X);
+		OutPoint = FVector2D(FMath::Cos(Heading), FMath::Sin(Heading)) * OutDistance;
+		return true;
+	}
+
+	// Distance to the crater centre, where 1 is the rim crest. The outline is slightly irregular.
+	double CraterT(const FNearCrater& Crater, int32 Index, const FVector2D& Point)
+	{
+		const double Heading = FMath::DegreesToRadians(Crater.AngleDegrees);
+		const FVector2D Centre = FVector2D(FMath::Cos(Heading), FMath::Sin(Heading)) * (Crater.EdgeDistance + Crater.Radius);
+		const FVector2D Delta = Point - Centre;
+		const double Around = FMath::Atan2(Delta.Y, Delta.X);
+		const double Wobble = 1.0
+			+ 0.06 * FMath::Sin(3.0 * Around + 1.7 * Index)
+			+ 0.04 * FMath::Sin(5.0 * Around + 4.1 * Index);
+		return Delta.Size() / (Crater.Radius * Wobble);
+	}
+
+	// Height change in meters caused by the near craters in direction (X, Y, Z).
+	double NearCraterOffset(double X, double Y, double Z, double BaseRadius)
+	{
+		FVector2D Point;
+		double Distance = 0.0;
+		if (!ToNearMap(X, Y, Z, BaseRadius, Point, Distance))
+		{
+			return 0.0;
+		}
+
+		double Height = 0.0;
+		for (int32 i = 0; i < UE_ARRAY_COUNT(GNearCraters); ++i)
+		{
+			const FNearCrater& Crater = GNearCraters[i];
+			const double T = CraterT(Crater, i, Point);
+			if (T < 1.0)
+			{
+				// Bowl: parabola from the floor up to the sharp rim crest.
+				Height += Crater.RimHeight - Crater.Depth * (1.0 - T * T);
+			}
+			else if (T < 2.0)
+			{
+				// Outer slope: fades out one radius beyond the rim.
+				Height += Crater.RimHeight * (2.0 - T) * (2.0 - T);
+			}
+		}
+		return Height * FMath::SmoothStep(NearFlatMeters, NearFullMeters, Distance);
+	}
+
+	// Brightness factor: darker crater floor, lighter rim.
+	double NearCraterShade(double X, double Y, double Z, double BaseRadius)
+	{
+		FVector2D Point;
+		double Distance = 0.0;
+		if (!ToNearMap(X, Y, Z, BaseRadius, Point, Distance))
+		{
+			return 1.0;
+		}
+
+		double Shade = 1.0;
+		for (int32 i = 0; i < UE_ARRAY_COUNT(GNearCraters); ++i)
+		{
+			const double T = CraterT(GNearCraters[i], i, Point);
+			if (T < 0.8)
+			{
+				Shade *= FMath::Lerp(0.78, 0.95, FMath::SmoothStep(0.5, 0.8, T));
+			}
+			else if (T < 1.0)
+			{
+				Shade *= FMath::Lerp(0.95, 1.18, FMath::SmoothStep(0.8, 1.0, T));
+			}
+			else if (T < 1.5)
+			{
+				Shade *= FMath::Lerp(1.18, 1.0, FMath::SmoothStep(1.0, 1.5, T));
+			}
+		}
+		return Shade;
+	}
+}
+
+namespace
+{
+	// Rocks on the surface. They are solid blocks, so they can be mined.
+	constexpr double RockCellMeters = 14.14;      // about one rock per 200 m2
+	constexpr double RockMinRadius = 0.75;        // diameter 1.5 m
+	constexpr double RockMaxRadius = 4.0;         // diameter 8 m
+	constexpr double RockClearMeters = 20.0;      // no rocks around the HIVE and the robot start positions
+	constexpr double RockHeightShare = 0.75;      // rocks are flatter than they are wide
+	constexpr double RockSink = 0.3;              // centre height above the ground, share of the radius
+	constexpr double RockMaxHeight = 7.0;         // no rock sticks out further than this
+	constexpr double RockMaxReach = 5.5;          // largest distance from centre to outline
+}
+
+FVector4 FOSRMSVoxelWorld::GetRockCell(const FIntVector& Cell) const
+{
+	if (const FVector4* Found = RockCells.Find(Cell))
+	{
+		return *Found;
+	}
+	if (RockCells.Num() > 200000)
+	{
+		RockCells.Reset();
+	}
+
+	// X, Y, Z = centre in meters, W = radius. Radius 0 means no rock in this cell.
+	FVector4 Rock(0.0, 0.0, 0.0, 0.0);
+	const FVector Candidate = FVector(
+		double(Cell.X) + Unit(HashCell(Cell.X, Cell.Y, Cell.Z, Seed, 41)),
+		double(Cell.Y) + Unit(HashCell(Cell.X, Cell.Y, Cell.Z, Seed, 42)),
+		double(Cell.Z) + Unit(HashCell(Cell.X, Cell.Y, Cell.Z, Seed, 43))) * RockCellMeters;
+
+	const FVector Up = Candidate.GetSafeNormal();
+	if (!Up.IsNearlyZero())
+	{
+		const double Ground = SurfaceRadiusAt(Up.X, Up.Y, Up.Z);
+		const FVector Point = Up * Ground;
+
+		// Only keep the rock if the point on the surface still lies in this cell.
+		const bool bInCell = FMath::FloorToInt32(Point.X / RockCellMeters) == Cell.X
+			&& FMath::FloorToInt32(Point.Y / RockCellMeters) == Cell.Y
+			&& FMath::FloorToInt32(Point.Z / RockCellMeters) == Cell.Z;
+
+		// Cubed random value: mostly small rocks, few large ones.
+		const double Size = Unit(HashCell(Cell.X, Cell.Y, Cell.Z, Seed, 44));
+		const double Radius = FMath::Lerp(RockMinRadius, RockMaxRadius, Size * Size * Size);
+		const double FromStart = FMath::Acos(FMath::Clamp(Up.Z, -1.0, 1.0)) * RadiusMeters;
+
+		if (bInCell && FromStart > RockClearMeters + Radius)
+		{
+			const FVector Centre = Up * (Ground + RockSink * Radius);
+			Rock = FVector4(Centre.X, Centre.Y, Centre.Z, Radius);
+		}
+	}
+
+	RockCells.Add(Cell, Rock);
+	return Rock;
+}
+
+double FOSRMSVoxelWorld::RockDepth(const FVector& Position) const
+{
+	const FIntVector Lo(
+		FMath::FloorToInt32((Position.X - RockMaxReach) / RockCellMeters),
+		FMath::FloorToInt32((Position.Y - RockMaxReach) / RockCellMeters),
+		FMath::FloorToInt32((Position.Z - RockMaxReach) / RockCellMeters));
+	const FIntVector Hi(
+		FMath::FloorToInt32((Position.X + RockMaxReach) / RockCellMeters),
+		FMath::FloorToInt32((Position.Y + RockMaxReach) / RockCellMeters),
+		FMath::FloorToInt32((Position.Z + RockMaxReach) / RockCellMeters));
+
+	double Best = -1.0;
+	for (int32 X = Lo.X; X <= Hi.X; ++X)
+	{
+		for (int32 Y = Lo.Y; Y <= Hi.Y; ++Y)
+		{
+			for (int32 Z = Lo.Z; Z <= Hi.Z; ++Z)
+			{
+				const FVector4 Rock = GetRockCell(FIntVector(X, Y, Z));
+				const double Radius = Rock.W;
+				if (Radius <= 0.0)
+				{
+					continue;
+				}
+				const FVector Centre(Rock.X, Rock.Y, Rock.Z);
+				const FVector Delta = Position - Centre;
+				if (Delta.SizeSquared() > RockMaxReach * RockMaxReach)
+				{
+					continue;
+				}
+				const FVector Up = Centre.GetSafeNormal();
+				const double Height = FVector::DotProduct(Delta, Up);
+				const double Side = (Delta - Up * Height).Size();
+				const double Outline = FMath::Sqrt(FMath::Square(Side / Radius) + FMath::Square(Height / (Radius * RockHeightShare)));
+				// Noise makes the rock angular instead of a smooth ball.
+				const double Rough = 1.0 + 0.25 * ValueNoise3(Position.X * 0.9, Position.Y * 0.9, Position.Z * 0.9, Seed + 7);
+				Best = FMath::Max(Best, (1.0 - Outline * Rough) * Radius * RockHeightShare);
+			}
+		}
+	}
+	return Best;
 }
 
 FOSRMSVoxelWorld::FOSRMSVoxelWorld(double InRadiusMeters, int32 InSeed, double InShapeAmplitude, const FOSRMSCraterSettings& InCraters)
@@ -506,9 +723,10 @@ void FOSRMSVoxelWorld::BuildShapeTable()
 		}
 	}
 
-	RadiusMin = Lowest - 1.0;
-	RadiusMax = Highest + 1.0;
-	SlopeBound = MaxSlope * 1.5;
+	// Include the near craters in the limits used to classify chunks.
+	RadiusMin = Lowest - 1.0 - NearMaxDepth;
+	RadiusMax = Highest + 1.0 + NearMaxRim + RockMaxHeight;
+	SlopeBound = (MaxSlope + NearMaxSlope) * 1.5;
 
 	UE_LOG(LogOSRMSVoxel, Log, TEXT("Craters: %d of %d placed."), CraterList.Num(), Craters.Count);
 	for (int32 i = 0; i < CraterList.Num(); ++i)
@@ -563,7 +781,8 @@ double FOSRMSVoxelWorld::SurfaceRadiusAt(double X, double Y, double Z) const
 	const double R10 = Base[J0 * N + I0 + 1];
 	const double R01 = Base[(J0 + 1) * N + I0];
 	const double R11 = Base[(J0 + 1) * N + I0 + 1];
-	return FMath::Lerp(FMath::Lerp(R00, R10, Tu), FMath::Lerp(R01, R11, Tu), Tv);
+	return FMath::Lerp(FMath::Lerp(R00, R10, Tu), FMath::Lerp(R01, R11, Tu), Tv)
+		+ NearCraterOffset(X, Y, Z, RadiusMeters);
 }
 
 double FOSRMSVoxelWorld::GetSurfaceRadius(const FVector& Direction) const
@@ -573,6 +792,15 @@ double FOSRMSVoxelWorld::GetSurfaceRadius(const FVector& Direction) const
 		return RadiusMeters;
 	}
 	return SurfaceRadiusAt(Direction.X, Direction.Y, Direction.Z);
+}
+
+float FOSRMSVoxelWorld::GetCraterShade(const FVector& PositionMeters) const
+{
+	if (ShapeAmplitude <= 0.0)
+	{
+		return 1.0f;
+	}
+	return float(NearCraterShade(PositionMeters.X, PositionMeters.Y, PositionMeters.Z, RadiusMeters));
 }
 
 FOSRMSBlockCoord FOSRMSVoxelWorld::WorldMetersToBlock(const FVector& Meters)
@@ -594,7 +822,13 @@ bool FOSRMSVoxelWorld::IsInsideAsteroid(const FOSRMSBlockCoord& Coord) const
 		return DistSq <= RadiusMeters * RadiusMeters;
 	}
 	const double R = SurfaceRadiusAt(Cx, Cy, Cz);
-	return DistSq <= R * R;
+	if (DistSq <= R * R)
+	{
+		return true;
+	}
+	// Above the ground a block can still be part of a rock.
+	const double Above = FMath::Sqrt(DistSq) - R;
+	return Above < RockMaxHeight + 2.0 && RockDepth(FVector(Cx, Cy, Cz)) >= 0.0;
 }
 
 bool FOSRMSVoxelWorld::IsRemoved(const FOSRMSBlockCoord& Coord) const
@@ -780,6 +1014,12 @@ EOSRMSChunkClass FOSRMSVoxelWorld::ClassifyChunk(const FOSRMSChunkCoord& Chunk) 
 		}
 	}
 
+	// Rocks stick out above the ground.
+	if (ShapeAmplitude > 0.0)
+	{
+		RHigh += RockMaxHeight;
+	}
+
 	if (Dc - HalfDiag > RHigh + Margin)
 	{
 		return EOSRMSChunkClass::Empty;
@@ -951,7 +1191,11 @@ double FOSRMSVoxelWorld::GetSurfaceField(const FOSRMSBlockCoord& Coord) const
 	const double Cz = double(Coord.Z) + 0.5;
 	const double Dist = FMath::Sqrt(Cx * Cx + Cy * Cy + Cz * Cz);
 	const double R = (ShapeAmplitude > 0.0) ? SurfaceRadiusAt(Cx, Cy, Cz) : RadiusMeters;
-	const double Depth = R - Dist;
+	double Depth = R - Dist;
+	if (ShapeAmplitude > 0.0 && Depth < 1.0 && Depth > -(RockMaxHeight + 2.0))
+	{
+		Depth = FMath::Max(Depth, RockDepth(FVector(Cx, Cy, Cz)));
+	}
 	return 0.5 + 0.5 * FMath::Clamp(Depth, -1.0, 1.0);
 }
 

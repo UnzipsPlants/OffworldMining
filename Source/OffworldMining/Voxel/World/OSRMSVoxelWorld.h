@@ -207,6 +207,8 @@ public:
 
 	// Radius of the surface in meters in the direction of Direction (does not need to be normalised).
 	double GetSurfaceRadius(const FVector& Direction) const;
+	// Brightness factor for the surface colour inside and around the craters near the start point.
+	float GetCraterShade(const FVector& PositionMeters) const;
 	double GetMinSurfaceRadius() const { return RadiusMin; }
 	double GetMaxSurfaceRadius() const { return RadiusMax; }
 	// Field value for the smooth surface: 0.5 lies on the surface, higher is rock, lower is air.
@@ -227,6 +229,10 @@ private:
 	bool HasEditsNear(const FOSRMSChunkCoord& Chunk) const;
 	void BuildShapeTable();
 	double SurfaceRadiusAt(double X, double Y, double Z) const;
+	// Rock in one cell of the rock grid (centre and radius), created on first use.
+	FVector4 GetRockCell(const FIntVector& Cell) const;
+	// How deep a position lies inside a rock in meters, negative outside.
+	double RockDepth(const FVector& Position) const;
 
 	double RadiusMeters;
 	int32 Seed;
@@ -238,6 +244,7 @@ private:
 	int32 TotalRemoved = 0;
 	int32 EditVersion = 0;
 	TArray<float> ShapeTable;
+	mutable TMap<FIntVector, FVector4> RockCells;
 	TMap<FOSRMSChunkCoord, FOSRMSChunkEdits> EditChunks;
 	TArray<FOSRMSProtectedBox> ProtectedBoxes;
 };

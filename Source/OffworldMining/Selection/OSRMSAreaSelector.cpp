@@ -207,10 +207,10 @@ bool AOSRMSAreaSelector::RayHitSolid(const FOSRMSVoxelWorld& Voxel, const FVecto
 	{
 		const FVector P = OriginMeters + DirectionNormalised * T;
 		const double Gap = P.Size() - Voxel.GetSurfaceRadius(P);
-		if (Gap > 4.0)
+		if (Gap > 8.0)
 		{
-			// Far above the surface: take a big safe step.
-			T += Gap * 0.5;
+			// Far above the surface and the rocks: take a big safe step.
+			T += (Gap - 7.0) * 0.5;
 			continue;
 		}
 
@@ -220,7 +220,7 @@ bool AOSRMSAreaSelector::RayHitSolid(const FOSRMSVoxelWorld& Voxel, const FVecto
 			OutBlock = Coord;
 			return true;
 		}
-		if (Gap > 1.0 && FVector::DotProduct(P, DirectionNormalised) > 0.0)
+		if (Gap > 8.0 && FVector::DotProduct(P, DirectionNormalised) > 0.0)
 		{
 			// Moving away from the asteroid.
 			break;

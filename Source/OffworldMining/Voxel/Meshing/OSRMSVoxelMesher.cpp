@@ -120,7 +120,8 @@ FOSRMSMeshData OSRMSVoxelMesher::BuildSurface(const FOSRMSVoxelWorld& World, con
 			if (!SampleColorReady[I])
 			{
 				const FOSRMSBlockCoord B(Min.X + X - 1, Min.Y + Y - 1, Min.Z + Z - 1);
-				SampleColor[I] = CompositionToColor(World.GetComposition(B), B);
+				SampleColor[I] = CompositionToColor(World.GetComposition(B), B)
+					* World.GetCraterShade(FVector(B.X + 0.5, B.Y + 0.5, B.Z + 0.5));
 				SampleColorReady[I] = 1;
 			}
 			return SampleColor[I];

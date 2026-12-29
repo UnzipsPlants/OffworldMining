@@ -27,7 +27,10 @@ void AOSRMSDigger::Init(AOSRMSDigManager* InManager, const FVector& StartMeters)
 {
 	Manager = InManager;
 	State = EOSRMSDiggerState::Idle;
-	SetPose(StartMeters, FVector(1.0, 0.0, 0.0));
+	bHasPath = false;
+	const FOSRMSPathPoint Start = OSRMSSurfacePath::SnapToSurface(OSRMSGetDebugVoxelWorld(), StartMeters);
+	SurfaceNormal = Start.Normal;
+	SetPose(Start.Position, FVector(1.0, 0.0, 0.0));
 }
 
 const TCHAR* AOSRMSDigger::GetStateText() const
@@ -58,27 +61,70 @@ void AOSRMSDigger::SetPose(const FVector& Meters, const FVector& LookDirection)
 	{
 		return;
 	}
-	const FVector Up = Meters.GetSafeNormal();
-	const FVector Forward = LookDirection - Up * FVector::DotProduct(LookDirection, Up);
-	FRotator Rotation = GetActorRotation();
-	if (Forward.SizeSquared() > 1.0e-6)
+
+	// The body lies flat against the surface and looks in the walking direction.
+	const FVector Up = SurfaceNormal;
+	FVector Forward = LookDirection - Up * FVector::DotProduct(LookDirection, Up);
+	if (!Forward.Normalize())
 	{
-		Rotation = FRotationMatrix::MakeFromXZ(Forward.GetSafeNormal(), Up).Rotator();
+		Forward = FVector::VectorPlaneProject(GetActorForwardVector(), Up).GetSafeNormal();
+	}
+	FRotator Rotation = GetActorRotation();
+	if (!Forward.IsNearlyZero())
+	{
+		Rotation = FRotationMatrix::MakeFromXZ(Forward, Up).Rotator();
 	}
 	SetActorLocationAndRotation(OSRMSAsteroidCentreWorldCm() + Meters * 100.0, Rotation);
 }
 
 bool AOSRMSDigger::MoveTowards(const FVector& Goal, double Dt)
 {
-	const FVector Delta = Goal - PositionMeters;
-	const double Distance = Delta.Size();
-	const double Step = MoveSpeedMetersPerSecond * Dt;
-	if (Distance <= Step)
+	if (!bHasPath || !PathGoal.Equals(Goal))
 	{
-		SetPose(Goal, Delta);
+		const FOSRMSVoxelWorld& World = OSRMSGetDebugVoxelWorld();
+		if (!OSRMSSurfacePath::FindPath(World, PositionMeters, Goal, Path))
+		{
+			// No route found: walk straight, so the Digger does not get stuck.
+			UE_LOG(LogOSRMSVoxel, Warning, TEXT("Digger: no surface route found, walking straight."));
+			Path.Reset();
+			Path.Add(OSRMSSurfacePath::SnapToSurface(World, Goal));
+		}
+		PathIndex = 0;
+		PathGoal = Goal;
+		bHasPath = true;
+	}
+
+	double Step = MoveSpeedMetersPerSecond * Dt;
+	FVector Position = PositionMeters;
+	FVector Look = GetActorForwardVector();
+	while (PathIndex < Path.Num())
+	{
+		const FOSRMSPathPoint& Point = Path[PathIndex];
+		const FVector Delta = Point.Position - Position;
+		const double Distance = Delta.Size();
+		if (Distance > KINDA_SMALL_NUMBER)
+		{
+			Look = Delta;
+		}
+		if (Distance <= Step)
+		{
+			Step -= Distance;
+			Position = Point.Position;
+			SurfaceNormal = Point.Normal;
+			++PathIndex;
+			continue;
+		}
+		Position += Delta / Distance * Step;
+		SurfaceNormal = FMath::Lerp(SurfaceNormal, Point.Normal, Step / Distance).GetSafeNormal(UE_SMALL_NUMBER, Point.Normal);
+		break;
+	}
+	SetPose(Position, Look);
+
+	if (PathIndex >= Path.Num())
+	{
+		bHasPath = false;
 		return true;
 	}
-	SetPose(PositionMeters + Delta / Distance * Step, Delta);
 	return false;
 }
 
@@ -95,6 +141,11 @@ void AOSRMSDigger::FinishDig(AOSRMSDigManager* Mgr)
 			Load[i] += Amounts[i];
 		}
 		Mgr->OnBlockDug(Target);
+
+		// The rock under the Digger may be gone now.
+		const FOSRMSPathPoint Hold = OSRMSSurfacePath::SnapToSurface(World, PositionMeters);
+		SurfaceNormal = Hold.Normal;
+		SetPose(Hold.Position, GetActorForwardVector());
 	}
 	else
 	{
