@@ -45,6 +45,14 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Sun|Visual")
 	float EmissiveScale = 1.0f;
 
+	// Outer edge of the corona, in sun disc radii. Only used with the material M_SunCorona.
+	UPROPERTY(EditAnywhere, Category = "Sun|Visual", meta = (ClampMin = "1.5"))
+	float CoronaSize = 8.0f;
+
+	// Brightness of the corona, multiplied by EmissiveScale.
+	UPROPERTY(EditAnywhere, Category = "Sun|Visual", meta = (ClampMin = "0.0"))
+	float CoronaBrightness = 0.2f;
+
 #if WITH_EDITOR
 	virtual void PostEditChangeProperty(FPropertyChangedEvent& PropertyChangedEvent) override;
 #endif

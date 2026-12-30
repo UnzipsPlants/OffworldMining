@@ -23,6 +23,8 @@ namespace
 {
 	const TCHAR* const SunMaterialPath = TEXT("/Game/SolarMap/Materials/M_Sun.M_Sun");
 	const TCHAR* const HaloMaterialPath = TEXT("/Game/SolarMap/Materials/M_SunHalo.M_SunHalo");
+	// Used only by this actor, so the solar system overview (which uses M_SunHalo) does not change.
+	const TCHAR* const CoronaMaterialPath = TEXT("/Game/SolarMap/Materials/M_SunCorona.M_SunCorona");
 	constexpr double EngineSphereRadiusCm = 50.0;
 	constexpr double HaloScale = 1.3;
 
@@ -121,7 +123,17 @@ void AOSRMSSun::ApplySettings()
 		UE_LOG(LogOSRMSSun, Warning, TEXT("Material %s not found."), SunMaterialPath);
 	}
 
-	if (UMaterialInterface* HaloBase = LoadObject<UMaterialInterface>(nullptr, HaloMaterialPath, nullptr, LOAD_NoWarn))
+	if (UMaterialInterface* CoronaBase = LoadObject<UMaterialInterface>(nullptr, CoronaMaterialPath, nullptr, LOAD_NoWarn))
+	{
+		HaloMesh->SetRelativeScale3D(FVector(DiscRadiusCm * CoronaSize / EngineSphereRadiusCm));
+
+		UMaterialInstanceDynamic* CoronaMaterial = UMaterialInstanceDynamic::Create(CoronaBase, this);
+		CoronaMaterial->SetScalarParameterValue(TEXT("SunRadius"), static_cast<float>(DiscRadiusCm));
+		CoronaMaterial->SetScalarParameterValue(TEXT("CoronaSize"), CoronaSize);
+		CoronaMaterial->SetScalarParameterValue(TEXT("CoronaBrightness"), CoronaBrightness * EmissiveScale);
+		HaloMesh->SetMaterial(0, CoronaMaterial);
+	}
+	else if (UMaterialInterface* HaloBase = LoadObject<UMaterialInterface>(nullptr, HaloMaterialPath, nullptr, LOAD_NoWarn))
 	{
 		UMaterialInstanceDynamic* HaloMaterial = UMaterialInstanceDynamic::Create(HaloBase, this);
 		HaloMaterial->SetScalarParameterValue(TEXT("SunRadius"), static_cast<float>(DiscRadiusCm * 0.98));
