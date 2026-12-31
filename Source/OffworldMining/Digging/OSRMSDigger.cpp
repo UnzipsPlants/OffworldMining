@@ -2,6 +2,7 @@
 #include "OSRMSDigManager.h"
 #include "Animation/AnimSequence.h"
 #include "Animation/AnimSingleNodeInstance.h"
+#include "Animation/BlendSpace.h"
 #include "Components/SceneComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
@@ -111,6 +112,9 @@ AOSRMSDigger::AOSRMSDigger()
 	static ConstructorHelpers::FObjectFinder<USkeletalMesh> MeshFinder(TEXT("/Game/Blueprints/Digger/Meshes/SK_Digger.SK_Digger"));
 	static ConstructorHelpers::FObjectFinder<UAnimSequence> WalkFinder(TEXT("/Game/Blueprints/Digger/Meshes/A_Digger_Walk.A_Digger_Walk"));
 	static ConstructorHelpers::FObjectFinder<UAnimSequence> DrillFinder(TEXT("/Game/Blueprints/Digger/Meshes/A_Digger_DrillSpin.A_Digger_DrillSpin"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> LowerFinder(TEXT("/Game/Blueprints/Digger/Meshes/A_Digger_Lower.A_Digger_Lower"));
+	static ConstructorHelpers::FObjectFinder<UAnimSequence> LowDrillFinder(TEXT("/Game/Blueprints/Digger/Meshes/A_Digger_DrillSpin_Low.A_Digger_DrillSpin_Low"));
+	static ConstructorHelpers::FObjectFinder<UBlendSpace> WalkBlendFinder(TEXT("/Game/Blueprints/Digger/Meshes/BS_Digger_Walk.BS_Digger_Walk"));
 
 	Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	RootComponent = Root;
@@ -135,6 +139,18 @@ AOSRMSDigger::AOSRMSDigger()
 	{
 		DrillAnimation = DrillFinder.Object;
 	}
+	if (LowerFinder.Succeeded())
+	{
+		LowerAnimation = LowerFinder.Object;
+	}
+	if (LowDrillFinder.Succeeded())
+	{
+		LowDrillAnimation = LowDrillFinder.Object;
+	}
+	if (WalkBlendFinder.Succeeded())
+	{
+		WalkBlend = WalkBlendFinder.Object;
+	}
 }
 
 void AOSRMSDigger::Init(AOSRMSDigManager* InManager, const FVector& StartMeters)
@@ -147,8 +163,18 @@ void AOSRMSDigger::Init(AOSRMSDigManager* InManager, const FVector& StartMeters)
 	{
 		UE_LOG(LogOSRMSVoxel, Warning, TEXT("Digger: SK_Digger, A_Digger_Walk or A_Digger_DrillSpin not found in /Game/Blueprints/Digger/Meshes."));
 	}
+	if (!HasLowDigAnimations())
+	{
+		UE_LOG(LogOSRMSVoxel, Warning, TEXT("Digger: A_Digger_Lower or A_Digger_DrillSpin_Low not found in /Game/Blueprints/Digger/Meshes."));
+	}
+	if (!WalkBlend)
+	{
+		UE_LOG(LogOSRMSVoxel, Warning, TEXT("Digger: BS_Digger_Walk not found in /Game/Blueprints/Digger/Meshes."));
+	}
 	State = EOSRMSDiggerState::Idle;
 	bHasPath = false;
+	bLowDig = false;
+	LowerTime = 0.0f;
 	ClearGroundCache();
 	FitEditVersion = INDEX_NONE;
 	const FOSRMSPathPoint Start = OSRMSSurfacePath::SnapToSurface(OSRMSGetDebugVoxelWorld(), StartMeters);
@@ -218,6 +244,21 @@ bool AOSRMSDigger::FindDigSpot(const FVector& Stand, FVector& OutSpot) const
 	};
 	TArray<FCandidate> Candidates;
 
+	// Places where other Diggers stand or are going to dig.
+	TArray<FVector> Occupied;
+	for (TActorIterator<AOSRMSDigger> It(GetWorld()); It; ++It)
+	{
+		if (*It == this)
+		{
+			continue;
+		}
+		Occupied.Add(It->PositionMeters);
+		if (It->State == EOSRMSDiggerState::MovingToTarget)
+		{
+			Occupied.Add(It->StandMeters);
+		}
+	}
+
 	// Height of the body centre compared with the block centre: above, level or below.
 	const double Heights[3] = { 1.0, 0.0, -1.0 };
 	for (const double Height : Heights)
@@ -229,6 +270,14 @@ bool AOSRMSDigger::FindDigSpot(const FVector& Stand, FVector& OutSpot) const
 			const FVector Wanted = Centre + (SideA * FMath::Cos(Angle) + SideB * FMath::Sin(Angle)) * Side + Up * Height;
 			const FOSRMSPathPoint Hold = OSRMSSurfacePath::SnapToSurface(World, Wanted);
 			if (FVector::DistSquared(Hold.Position, Wanted) > 0.6 * 0.6 || IsSolidCell(World, CellAt(Hold.Position + Hold.Normal * 0.1)))
+			{
+				continue;
+			}
+			// Do not pick a spot where this Digger would stand on top of another one.
+			if (Occupied.ContainsByPredicate([&Hold](const FVector& Other)
+				{
+					return FVector::DistSquared(Other, Hold.Position) < FMath::Square(DigSpotSpacingMeters);
+				}))
 			{
 				continue;
 			}
@@ -290,23 +339,13 @@ void AOSRMSDigger::AimAtTarget(double Dt)
 		return;
 	}
 	const FVector Centre(double(Target.X) + 0.5, double(Target.Y) + 0.5, double(Target.Z) + 0.5);
-	const FVector Forward = (Centre - (PositionMeters + SurfaceNormal * Lift)).GetSafeNormal();
+	// Only turn along the surface. Reaching a lower block is done by the animation.
+	const FVector Forward = FVector::VectorPlaneProject(Centre - PositionMeters, SurfaceNormal).GetSafeNormal();
 	if (Forward.IsNearlyZero())
 	{
 		return;
 	}
-	// Block straight below or above the body: keep the back towards the old walking direction.
-	FVector Up = FVector::VectorPlaneProject(SurfaceNormal, Forward);
-	if (Up.SizeSquared() < 0.01)
-	{
-		Up = FVector::VectorPlaneProject(Heading, Forward);
-	}
-	if (Up.SizeSquared() < 0.01)
-	{
-		FVector Other;
-		Forward.FindBestAxisVectors(Up, Other);
-	}
-	const FQuat Wanted = FRotationMatrix::MakeFromXZ(Forward, Up.GetSafeNormal()).ToQuat();
+	const FQuat Wanted = FRotationMatrix::MakeFromXZ(Forward, SurfaceNormal).ToQuat();
 	SetActorRotation(FMath::QInterpConstantTo(GetActorQuat(), Wanted, float(Dt), float(FMath::DegreesToRadians(AimDegreesPerSecond))));
 }
 
@@ -359,7 +398,7 @@ bool AOSRMSDigger::IsCarriedOver() const
 	for (TActorIterator<AOSRMSDigger> It(World); It; ++It)
 	{
 		const AOSRMSDigger* Other = *It;
-		if (Other != this && Other->PassTarget.Get() == this && Other->Lift > 0.1
+		if (Other != this && (Other->PassTarget.Get() == this || Other->PreviousPassTarget.Get() == this) && Other->Lift > 0.1
 			&& FVector::DistSquared(Other->PositionMeters, PositionMeters) < 2.6 * 2.6)
 		{
 			return true;
@@ -445,6 +484,7 @@ bool AOSRMSDigger::CheckOtherDiggers(const FVector& Goal, double Dt)
 
 	if (HasHeadroomOver(*Blocker) && Blocker->Lift < 0.1 && Blocker->PassTarget.Get() != this && MayClimbOver(*Blocker))
 	{
+		PreviousPassTarget = PassTarget;
 		PassTarget = Blocker;
 		return true;
 	}
@@ -467,20 +507,63 @@ bool AOSRMSDigger::CheckOtherDiggers(const FVector& Goal, double Dt)
 
 void AOSRMSDigger::UpdateLift(double Dt)
 {
-	double Wanted = 0.0;
-	if (const AOSRMSDigger* Other = PassTarget.Get())
+	// Forget Diggers that are far behind.
+	for (TWeakObjectPtr<AOSRMSDigger>* Slot : { &PassTarget, &PreviousPassTarget })
 	{
-		const double Distance = FVector::Dist(PositionMeters, Other->PositionMeters);
-		if (Distance < 3.5)
+		const AOSRMSDigger* Other = Slot->Get();
+		if (Other && FVector::DistSquared(PositionMeters, Other->PositionMeters) >= 3.5 * 3.5)
 		{
-			Wanted = 1.05 * FMath::Clamp(3.5 - Distance, 0.0, 1.0);
-		}
-		else
-		{
-			PassTarget.Reset();
+			Slot->Reset();
 		}
 	}
-	const double NewLift = FMath::FInterpConstantTo(Lift, Wanted, Dt, 3.0);
+
+	// Height needed under the front, the middle and the rear of this Digger.
+	double Front = 0.0;
+	double Middle = 0.0;
+	double Rear = 0.0;
+	const bool bStanding = State == EOSRMSDiggerState::Digging || State == EOSRMSDiggerState::Idle;
+	const FVector Forward = GetActorForwardVector();
+	for (const AOSRMSDigger* Other : { PassTarget.Get(), PreviousPassTarget.Get() })
+	{
+		if (!Other || Other->Lift > 0.1)
+		{
+			continue;
+		}
+		// A standing Digger only stays up while it really stands on the other one.
+		if (bStanding && FVector::DistSquared(PositionMeters, Other->PositionMeters) >= FMath::Square(DigSpotSpacingMeters))
+		{
+			continue;
+		}
+		// A Digger a level higher or lower is not underneath.
+		const double Apart = FVector::DotProduct(Other->PositionMeters - PositionMeters, SurfaceNormal);
+		if (FMath::Abs(Apart) > 0.7)
+		{
+			continue;
+		}
+		// High enough for the claws to rest on the sides of the other body (own claws sink ClawSinkMeters).
+		const double Height = FMath::Clamp(PassFeetHeightMeters + Other->ShownFit.X + ClawSinkMeters + Apart, 0.0, 1.2);
+		const FVector OtherForward = Other->GetActorForwardVector();
+		const FVector OtherRight = Other->GetActorRightVector();
+		// Points along the own body, from just before the drills to the rear legs.
+		for (const double Along : { 1.45, 1.0, 0.5, 0.0, -0.5, -1.0 })
+		{
+			const FVector ToPoint = PositionMeters + Forward * Along - Other->PositionMeters;
+			if (FMath::Abs(FVector::DotProduct(ToPoint, OtherForward)) > 1.25 || FMath::Abs(FVector::DotProduct(ToPoint, OtherRight)) > 0.65)
+			{
+				continue;
+			}
+			double& Part = Along > 0.0 ? Front : (Along < 0.0 ? Rear : Middle);
+			Part = FMath::Max(Part, Height);
+		}
+	}
+
+	// The front goes up first and the rear follows; without anything underneath the Digger is pulled down.
+	const double Wanted = FMath::Max(Middle, (Front + Rear) * 0.5);
+	const double WantedPitch = FMath::Clamp(FMath::RadiansToDegrees(FMath::Atan((Front - Rear) / 2.2)), -MaxPassPitchDegrees, MaxPassPitchDegrees);
+	PassBend = FMath::Clamp((Front - FMath::Max(Middle, Rear)) / PassFeetHeightMeters, -1.0, 1.0);
+	PassPitch = FMath::FInterpConstantTo(PassPitch, WantedPitch, Dt, 90.0);
+
+	const double NewLift = FMath::FInterpConstantTo(Lift, Wanted, Dt, Wanted > Lift ? LiftUpMetersPerSecond : LiftDownMetersPerSecond);
 	if (!FMath::IsNearlyEqual(NewLift, Lift))
 	{
 		Lift = NewLift;
@@ -576,7 +659,7 @@ void AOSRMSDigger::FinishDig(AOSRMSDigManager* Mgr)
 	State = EOSRMSDiggerState::Idle;
 }
 
-void AOSRMSDigger::UpdateAnimation(float TimeScale)
+void AOSRMSDigger::UpdateAnimation(float TimeScale, float DeltaSeconds)
 {
 	if (!WalkAnimation || !DrillAnimation)
 	{
@@ -584,7 +667,34 @@ void AOSRMSDigger::UpdateAnimation(float TimeScale)
 	}
 
 	const bool bDigging = State == EOSRMSDiggerState::Digging;
-	UAnimSequence* Wanted = bDigging ? DrillAnimation.Get() : WalkAnimation.Get();
+	// Not while standing on another Digger: the front legs would hang in the air.
+	const float LowerTarget = (bDigging && bLowDig && Lift < 0.05 && HasLowDigAnimations()) ? LowerSeconds : 0.0f;
+	LowerTime = FMath::FInterpConstantTo(LowerTime, LowerTarget, DeltaSeconds * FMath::Min(TimeScale, 4.0f), 1.0f);
+	const bool bDown = LowerTime >= LowerSeconds;
+	const bool bBending = LowerTime > 0.0f && !bDown;
+
+	// While on another Digger the bend follows that body, otherwise the terrain ahead.
+	const float BendTarget = float(Lift >= 0.05 ? PassBend : GroundBend);
+	ShownBend = FMath::FInterpConstantTo(ShownBend, BendTarget, DeltaSeconds * FMath::Min(TimeScale, 4.0f), BendPerSecond);
+
+	UAnimationAsset* Wanted = WalkAnimation.Get();
+	if (bBending)
+	{
+		Wanted = LowerAnimation.Get();
+	}
+	else if (bDown)
+	{
+		Wanted = LowDrillAnimation.Get();
+	}
+	else if (bDigging)
+	{
+		Wanted = DrillAnimation.Get();
+	}
+	else if (WalkBlend && IsWalking())
+	{
+		Wanted = WalkBlend.Get();
+	}
+
 	const UAnimSingleNodeInstance* Node = Mesh->GetSingleNodeInstance();
 	if (!Node || Node->GetAnimationAsset() != Wanted)
 	{
@@ -592,11 +702,28 @@ void AOSRMSDigger::UpdateAnimation(float TimeScale)
 		Mesh->Stop();
 		Mesh->SetPosition(0.0f, false);
 	}
-
-	if (bDigging || IsWalking())
+	if (WalkBlend && Wanted == WalkBlend.Get())
 	{
-		// Both loops follow the time scale. The drills are capped lower, so their teeth do not appear to stand still.
-		Mesh->SetPlayRate(FMath::Min(TimeScale, bDigging ? 2.0f : 4.0f));
+		if (UAnimSingleNodeInstance* Single = Mesh->GetSingleNodeInstance())
+		{
+			Single->SetBlendSpacePosition(FVector(ShownBend, 0.0, 0.0));
+		}
+	}
+
+	if (bBending)
+	{
+		// Shown frame by frame, so the same animation also serves for coming up again.
+		if (Mesh->IsPlaying())
+		{
+			Mesh->Stop();
+		}
+		Mesh->SetPosition(LowerTime, false);
+	}
+	else if (bDown || bDigging || IsWalking())
+	{
+		// The loops follow the time scale. The drills are capped lower, so their teeth do not appear to stand still.
+		const bool bDrilling = bDown || bDigging;
+		Mesh->SetPlayRate(FMath::Min(TimeScale, bDrilling ? 2.0f : 4.0f));
 		if (!Mesh->IsPlaying())
 		{
 			Mesh->Play(true);
@@ -628,6 +755,7 @@ void AOSRMSDigger::UpdateGroundFit(double Seconds)
 			GFieldVersion = Version;
 		}
 		WantedFit = FVector(-ClawSinkMeters, 0.0, 0.0);
+		GroundBend = 0.0;
 
 		bool bNear = true;
 		if (const UWorld* GameWorld = GetWorld())
@@ -642,7 +770,7 @@ void AOSRMSDigger::UpdateGroundFit(double Seconds)
 			}
 		}
 
-		// Not while the body is tilted towards a block or while walking over another Digger.
+		// Not while the body still turns onto the surface or while walking over another Digger.
 		const bool bFlat = FVector::DotProduct(Rotation.GetUpVector(), SurfaceNormal) > 0.985 && Lift < 0.05;
 		if (bNear && bFlat)
 		{
@@ -656,33 +784,48 @@ void AOSRMSDigger::UpdateGroundFit(double Seconds)
 			double Ground[4] = {};
 			bool bFound[4] = {};
 
+			// Ground height compared with the flat feet of the model, searched from 0.6 m above to 0.7 m below them.
+			enum class EGround : uint8 { Found, Wall, Nothing };
+			auto Measure = [&](double X, double Y, double& Out)
+				{
+					const FVector Top = Centre + Rotation.RotateVector(FVector(X, Y, 0.1));
+					if (IsInVisibleRock(World, Top))
+					{
+						return EGround::Wall;
+					}
+					for (double Depth = 0.1; Depth <= 1.3; Depth += 0.1)
+					{
+						if (!IsInVisibleRock(World, Top + Down * Depth))
+						{
+							continue;
+						}
+						double Near = Depth - 0.1;
+						double Far = Depth;
+						for (int32 k = 0; k < 3; ++k)
+						{
+							const double Mid = (Near + Far) * 0.5;
+							(IsInVisibleRock(World, Top + Down * Mid) ? Far : Near) = Mid;
+						}
+						Out = FMath::Clamp(0.6 - (Near + Far) * 0.5, -0.35, 0.35);
+						return EGround::Found;
+					}
+					return EGround::Nothing;
+				};
+
 			for (int32 i = 0; i < 4; ++i)
 			{
-				// Search from 0.6 m above the feet to 0.7 m below them.
-				const FVector Top = Centre + Rotation.RotateVector(FVector(Claws[i].X, Claws[i].Y, 0.1));
-				if (IsInVisibleRock(World, Top))
-				{
-					continue; // a wall in front of this claw
-				}
-				for (double Depth = 0.1; Depth <= 1.3; Depth += 0.1)
-				{
-					if (!IsInVisibleRock(World, Top + Down * Depth))
-					{
-						continue;
-					}
-					double Near = Depth - 0.1;
-					double Far = Depth;
-					for (int32 k = 0; k < 3; ++k)
-					{
-						const double Mid = (Near + Far) * 0.5;
-						(IsInVisibleRock(World, Top + Down * Mid) ? Far : Near) = Mid;
-					}
-					// Height of the ground compared with the flat feet of the model.
-					Ground[i] = FMath::Clamp(0.6 - (Near + Far) * 0.5, -0.35, 0.35);
-					bFound[i] = true;
-					break;
-				}
+				bFound[i] = Measure(Claws[i].X, Claws[i].Y, Ground[i]) == EGround::Found;
 			}
+
+			// Bend the front half up or down when the ground just ahead is higher or lower.
+			auto HeightAt = [&](double X)
+				{
+					double Height = 0.0;
+					const EGround Result = Measure(X, 0.0, Height);
+					return Result == EGround::Wall ? 0.6 : (Result == EGround::Nothing ? -0.7 : Height);
+				};
+			const double Step = HeightAt(1.35) - HeightAt(0.4);
+			GroundBend = FMath::Sign(Step) * FMath::Clamp((FMath::Abs(Step) - 0.12) / 0.35, 0.0, 1.0);
 
 			auto Average = [&](int32 A, int32 B, double& Out)
 				{
@@ -723,7 +866,7 @@ void AOSRMSDigger::UpdateGroundFit(double Seconds)
 
 	ShownFit = FMath::VInterpTo(ShownFit, WantedFit, float(Seconds), 10.0f);
 	// The actor is 0.5 m above the surface; the origin of the model is at its feet.
-	Mesh->SetRelativeLocationAndRotation(FVector(0.0, 0.0, -50.0 + ShownFit.X * 100.0), FRotator(ShownFit.Y, 0.0, ShownFit.Z));
+	Mesh->SetRelativeLocationAndRotation(FVector(0.0, 0.0, -50.0 + ShownFit.X * 100.0), FRotator(ShownFit.Y + PassPitch, 0.0, ShownFit.Z));
 }
 
 void AOSRMSDigger::Tick(float DeltaSeconds)
@@ -773,7 +916,8 @@ void AOSRMSDigger::Tick(float DeltaSeconds)
 			}
 			State = EOSRMSDiggerState::MovingToTarget;
 		}
-		else if (GetLoadTotal() > 0)
+		// Do not leave with a half load when the next blocks are only waiting for the layer above.
+		else if (GetLoadTotal() > 0 && !Mgr->IsWaitingForUpperBlocks())
 		{
 			State = EOSRMSDiggerState::MovingToDropoff;
 		}
@@ -781,9 +925,12 @@ void AOSRMSDigger::Tick(float DeltaSeconds)
 	}
 	case EOSRMSDiggerState::MovingToTarget:
 	{
-		if (MoveTowards(StandMeters, Dt))
+		// First come up from the previous block.
+		if (LowerTime <= 0.0f && MoveTowards(StandMeters, Dt))
 		{
 			DigProgress = 0.0;
+			const FVector Centre(double(Target.X) + 0.5, double(Target.Y) + 0.5, double(Target.Z) + 0.5);
+			bLowDig = FVector::DotProduct(Centre - PositionMeters, SurfaceNormal) < -LowDigOffsetMeters;
 			State = EOSRMSDiggerState::Digging;
 		}
 		break;
@@ -800,7 +947,7 @@ void AOSRMSDigger::Tick(float DeltaSeconds)
 	}
 	case EOSRMSDiggerState::MovingToDropoff:
 	{
-		if (MoveTowards(Mgr->GetDropoffMeters(), Dt))
+		if (LowerTime <= 0.0f && MoveTowards(Mgr->GetDropoffMeters(), Dt))
 		{
 			Mgr->Deliver(Load);
 			for (int32 i = 0; i < OSRMSVoxelConstants::ResourceCount; ++i)
@@ -813,6 +960,6 @@ void AOSRMSDigger::Tick(float DeltaSeconds)
 	}
 	}
 
-	UpdateAnimation(Mgr->GetTimeScale());
+	UpdateAnimation(Mgr->GetTimeScale(), DeltaSeconds);
 	UpdateGroundFit(double(DeltaSeconds) * FMath::Max(1.0, double(Mgr->GetTimeScale())));
 }

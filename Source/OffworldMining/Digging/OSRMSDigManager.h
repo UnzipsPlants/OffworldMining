@@ -18,7 +18,10 @@ public:
 
 	// Adds all solid blocks in the area to the task list. Returns the number of newly added blocks.
 	int32 AddVolume(const FOSRMSBlockCoord& Min, const FIntVector& Size, int32* OutProtectedSkipped = nullptr);
+	// Gives the nearest block of the highest layer that can be dug.
 	bool RequestTarget(const FVector& FromMeters, FOSRMSBlockCoord& OutBlock, FVector& OutStandMeters);
+	// Only valid after RequestTarget returned false: the remaining blocks wait for the block above them.
+	bool IsWaitingForUpperBlocks() const { return Available.Num() > 0; }
 	void ReleaseTarget(const FOSRMSBlockCoord& Block);
 	void OnBlockDug(const FOSRMSBlockCoord& Block);
 	void Deliver(const int32* Amounts);

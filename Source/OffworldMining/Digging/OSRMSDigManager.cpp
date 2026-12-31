@@ -16,6 +16,23 @@ namespace
 		FIntVector(0, 1, 0), FIntVector(0, -1, 0),
 		FIntVector(0, 0, 1), FIntVector(0, 0, -1)
 	};
+
+	// "Up" is the axis that points most directly away from the centre of the asteroid, so a layer is one flat level of blocks.
+	FIntVector UpAxisOf(const FOSRMSBlockCoord& Block)
+	{
+		const double X = double(Block.X) + 0.5;
+		const double Y = double(Block.Y) + 0.5;
+		const double Z = double(Block.Z) + 0.5;
+		if (FMath::Abs(Z) >= FMath::Abs(X) && FMath::Abs(Z) >= FMath::Abs(Y))
+		{
+			return FIntVector(0, 0, Z >= 0.0 ? 1 : -1);
+		}
+		if (FMath::Abs(X) >= FMath::Abs(Y))
+		{
+			return FIntVector(X >= 0.0 ? 1 : -1, 0, 0);
+		}
+		return FIntVector(0, Y >= 0.0 ? 1 : -1, 0);
+	}
 }
 
 static TAutoConsoleVariable<int32> CVarMaxDiggers(
@@ -200,6 +217,7 @@ bool AOSRMSDigManager::FindBestTarget(const TSet<FOSRMSBlockCoord>& Source, cons
 {
 	const FOSRMSVoxelWorld& World = OSRMSGetDebugVoxelWorld();
 	double BestDistance = 1.0e30;
+	int32 BestLayer = MIN_int32;
 	bool bFound = false;
 
 	for (const FOSRMSBlockCoord& Block : Source)
@@ -217,6 +235,22 @@ bool AOSRMSDigManager::FindBestTarget(const TSet<FOSRMSBlockCoord>& Source, cons
 			OutStale->Add(Block);
 			continue;
 		}
+
+		// Never dig away the support of a block that still has to be dug. A buried block above does not count,
+		// because it can only be reached after the blocks below it are gone.
+		const FIntVector Up = UpAxisOf(Block);
+		const FOSRMSBlockCoord Above(Block.X + Up.X, Block.Y + Up.Y, Block.Z + Up.Z);
+		if (Pending.Contains(Above) && (Claimed.Contains(Above) || IsExposed(Above)))
+		{
+			continue;
+		}
+
+		// Higher layers go first; within one layer the nearest block.
+		const int32 Layer = Block.X * Up.X + Block.Y * Up.Y + Block.Z * Up.Z;
+		if (Layer < BestLayer)
+		{
+			continue;
+		}
 		for (const FIntVector& Dir : GDirections)
 		{
 			const FOSRMSBlockCoord Neighbour(Block.X + Dir.X, Block.Y + Dir.Y, Block.Z + Dir.Z);
@@ -226,8 +260,9 @@ bool AOSRMSDigManager::FindBestTarget(const TSet<FOSRMSBlockCoord>& Source, cons
 			}
 			const FVector Stand(double(Neighbour.X) + 0.5, double(Neighbour.Y) + 0.5, double(Neighbour.Z) + 0.5);
 			const double Distance = FVector::Dist(Stand, FromMeters);
-			if (Distance < BestDistance)
+			if (Layer > BestLayer || Distance < BestDistance)
 			{
+				BestLayer = Layer;
 				BestDistance = Distance;
 				OutBlock = Block;
 				OutStandMeters = Stand;
