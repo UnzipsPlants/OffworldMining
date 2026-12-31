@@ -7,7 +7,9 @@
 #include "OSRMSDigger.generated.h"
 
 class AOSRMSDigManager;
-class UStaticMeshComponent;
+class USceneComponent;
+class USkeletalMeshComponent;
+class UAnimSequence;
 
 enum class EOSRMSDiggerState : uint8
 {
@@ -39,6 +41,10 @@ public:
 private:
 	void SetPose(const FVector& Meters, const FVector& LookDirection);
 	bool MoveTowards(const FVector& Goal, double Dt);
+	// Looks for a place beside the target block from which the drill heads reach it.
+	bool FindDigSpot(const FVector& Stand, FVector& OutSpot) const;
+	// Turns the nose towards the target block, also downwards or upwards.
+	void AimAtTarget(double Dt);
 	// Handles other Diggers on the route. Returns false if this Digger has to wait.
 	bool CheckOtherDiggers(const FVector& Goal, double Dt);
 	AOSRMSDigger* FindBlocker() const;
@@ -47,13 +53,32 @@ private:
 	bool MayClimbOver(const AOSRMSDigger& Other) const;
 	void UpdateLift(double Dt);
 	void FinishDig(AOSRMSDigManager* Mgr);
+	// Plays the walk animation while moving and spins the drill heads while digging.
+	void UpdateAnimation(float TimeScale);
+	// Fits the model to the visible terrain and lets the claws sink into it. Only visual: routes do not change.
+	void UpdateGroundFit(double Seconds);
 
 	static constexpr double MoveSpeedMetersPerSecond = 2.0; // temporary
 	static constexpr double DigSecondsPerBlock = 30.0;      // calculation value, section 4.6
 	static constexpr int32 CapacityE = 200;                 // calculation value, section 4.6
+	static constexpr double DigReachMeters = 1.75;          // body centre to block centre; the drill tips reach 1.25 m
+	static constexpr double MaxDigPitchDegrees = 45.0;      // temporary
+	static constexpr double AimDegreesPerSecond = 180.0;    // temporary, follows the time scale
+
+	static constexpr double ClawSinkMeters = 0.10;            // how far the claws grip into the rock
+	static constexpr double GroundFitViewDistanceMeters = 60.0; // farther away the terrain is not measured
 
 	UPROPERTY(VisibleAnywhere)
-	TObjectPtr<UStaticMeshComponent> Body;
+	TObjectPtr<USceneComponent> Root;
+
+	UPROPERTY(VisibleAnywhere)
+	TObjectPtr<USkeletalMeshComponent> Mesh;
+
+	UPROPERTY()
+	TObjectPtr<UAnimSequence> WalkAnimation;
+
+	UPROPERTY()
+	TObjectPtr<UAnimSequence> DrillAnimation;
 
 	TWeakObjectPtr<AOSRMSDigManager> Manager;
 	EOSRMSDiggerState State = EOSRMSDiggerState::Idle;
@@ -76,4 +101,10 @@ private:
 	FVector StandMeters = FVector::ZeroVector;
 	double DigProgress = 0.0;
 	int32 Load[OSRMSVoxelConstants::ResourceCount] = {};
+	// Ground fit: wanted and shown height (meters), pitch and roll (degrees) of the model.
+	FVector WantedFit = FVector(-ClawSinkMeters, 0.0, 0.0);
+	FVector ShownFit = FVector(-ClawSinkMeters, 0.0, 0.0);
+	FVector FitLocation = FVector::ZeroVector;
+	FQuat FitRotation = FQuat::Identity;
+	int32 FitEditVersion = INDEX_NONE;
 };
