@@ -33,7 +33,29 @@ public:
 	void SetTimeScale(float InTimeScale) { TimeScale = InTimeScale; }
 	float GetTimeScale() const { return TimeScale; }
 	FVector GetDropoffMeters() const { return DropoffMeters; }
-	void SetDropoffMeters(const FVector& InDropoffMeters) { DropoffMeters = InDropoffMeters; }
+	void SetDropoffMeters(const FVector& InDropoffMeters) { DropoffMeters = InDropoffMeters; DockNose = FVector::ZeroVector; }
+	// Connection at the HIVE: where the Digger stands to unload and where its nose points (away from the HIVE).
+	void SetDock(const FVector& InDockMeters, const FVector& InNose) { DockMeters = InDockMeters; DockNose = InNose.GetSafeNormal(); }
+	bool HasDock() const { return !DockNose.IsZero(); }
+	FVector GetDockMeters() const { return DockMeters; }
+	FVector GetDockNose() const { return DockNose; }
+	// One Digger at a time uses the connection; the others wait their turn.
+	bool ClaimDock(const AActor* Digger)
+	{
+		if (!DockUser.IsValid())
+		{
+			DockUser = Digger;
+		}
+		return DockUser.Get() == Digger;
+	}
+	bool IsDockUser(const AActor* Digger) const { return DockUser.Get() == Digger; }
+	void ReleaseDock(const AActor* Digger)
+	{
+		if (DockUser.Get() == Digger)
+		{
+			DockUser.Reset();
+		}
+	}
 	// Maximum number of Diggers (console variable OSRMS.Digger.MaxCount).
 	static int32 GetMaxDiggers();
 	int32 GetPendingCount() const { return Pending.Num(); }
@@ -60,4 +82,7 @@ private:
 	float TimeScale = 1.0f;
 	// Temporary drop-off point (where the HIVE will go later), in meters from the centre.
 	FVector DropoffMeters = FVector(0.5, 0.5, 5000.5);
+	FVector DockMeters = FVector::ZeroVector;
+	FVector DockNose = FVector::ZeroVector;
+	TWeakObjectPtr<const AActor> DockUser;
 };

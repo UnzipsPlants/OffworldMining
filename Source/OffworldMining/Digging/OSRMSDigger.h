@@ -11,6 +11,8 @@ class USceneComponent;
 class USkeletalMeshComponent;
 class UAnimSequence;
 class UBlendSpace;
+class UInstancedStaticMeshComponent;
+class UMaterialInterface;
 
 enum class EOSRMSDiggerState : uint8
 {
@@ -18,6 +20,16 @@ enum class EOSRMSDiggerState : uint8
 	MovingToTarget,
 	Digging,
 	MovingToDropoff
+};
+
+// Steps at the drop-off point.
+enum class EOSRMSDockPhase : uint8
+{
+	None,
+	Turning,
+	Backing,
+	Unloading,
+	Leaving
 };
 
 UCLASS(NotPlaceable)
@@ -55,6 +67,10 @@ private:
 	// Holds the Digger on top of another one only where that body really is underneath.
 	void UpdateLift(double Dt);
 	void FinishDig(AOSRMSDigManager* Mgr);
+	// Walks to the HIVE, turns the rear connector to it, unloads and leaves again.
+	void UpdateDropoff(AOSRMSDigManager* Mgr, double Dt);
+	// Glowing particles and discharges between the drill heads while digging. Only visual.
+	void UpdateIntake(double Seconds);
 	// Plays the walk animation while moving and spins the drill heads while digging.
 	// Before digging a lower block the front half bends down; before walking it comes up again.
 	void UpdateAnimation(float TimeScale, float DeltaSeconds);
@@ -78,6 +94,10 @@ private:
 	static constexpr double MaxPassPitchDegrees = 18.0;       // body tilt while climbing on or off
 	static constexpr float BendPerSecond = 3.0f;              // how fast the front half bends while walking (-1 to 1)
 	static constexpr double DigSpotSpacingMeters = 1.5;       // no dig spot closer than this to another Digger
+
+	static constexpr double UnloadSecondsFullLoad = 10.0;     // temporary value
+	static constexpr double DockQueueMeters = 4.0;            // this close to the drop-off point a Digger waits its turn
+	static constexpr double DockSpeedMetersPerSecond = 0.5;   // backing up to the connector and leaving it
 
 	static constexpr double ClawSinkMeters = 0.10;            // how far the claws grip into the rock
 	static constexpr double GroundFitViewDistanceMeters = 60.0; // farther away the terrain is not measured
@@ -103,6 +123,22 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<UAnimSequence> LowDrillAnimation;
+
+	// Electrostatic intake.
+	UPROPERTY(VisibleAnywhere)
+	TObjectPtr<UInstancedStaticMeshComponent> Intake;
+
+	UPROPERTY()
+	TObjectPtr<UMaterialInterface> IntakeMaterial;
+
+	double IntakeTime = 0.0;
+
+	// Unloading.
+	EOSRMSDockPhase DockPhase = EOSRMSDockPhase::None;
+	FVector DockStart = FVector::ZeroVector;  // where the backing up began
+	double DockAlpha = 0.0;                   // 0 = at DockStart, 1 = at the connector
+	double UnloadSeconds = 0.0;
+	bool bQueued = false;                     // waiting for the connector
 
 	TWeakObjectPtr<AOSRMSDigManager> Manager;
 	EOSRMSDiggerState State = EOSRMSDiggerState::Idle;

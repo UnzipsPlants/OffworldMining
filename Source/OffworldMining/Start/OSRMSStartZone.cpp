@@ -225,6 +225,8 @@ bool AOSRMSStartZone::Place()
 	if (Manager && Digger)
 	{
 		Manager->SetDropoffMeters(DropoffMeters);
+		// The rear connector of the Digger (1.25 m behind its centre) touches the front of the HIVE.
+		Manager->SetDock(GroundPoint(BaseCentre + HiveForward * (HiveLengthMeters * 0.5 + 1.27)), HiveForward);
 		Digger->Init(Manager, DiggerStart);
 		Spawned.Add(Digger);
 	}

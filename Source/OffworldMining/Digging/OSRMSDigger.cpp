@@ -3,11 +3,16 @@
 #include "Animation/AnimSequence.h"
 #include "Animation/AnimSingleNodeInstance.h"
 #include "Animation/BlendSpace.h"
+#include "AnimationRuntime.h"
+#include "Components/InstancedStaticMeshComponent.h"
 #include "Components/SceneComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Materials/MaterialInterface.h"
+#include "Math/RandomStream.h"
 #include "Math/RotationMatrix.h"
 #include "UObject/ConstructorHelpers.h"
 #include "OSRMSDevStats.h"
@@ -127,6 +132,23 @@ AOSRMSDigger::AOSRMSDigger()
 	Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Mesh->SetAnimationMode(EAnimationMode::AnimationSingleNode);
 	Mesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::OnlyTickPoseWhenRendered;
+	Intake = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("Intake"));
+	Intake->SetupAttachment(Mesh);
+	Intake->SetMobility(EComponentMobility::Movable);
+	Intake->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Intake->SetCastShadow(false);
+	Intake->SetVisibility(false);
+	static ConstructorHelpers::FObjectFinder<UStaticMesh> SparkFinder(TEXT("/Engine/BasicShapes/Cube.Cube"));
+	static ConstructorHelpers::FObjectFinder<UMaterialInterface> IntakeMaterialFinder(TEXT("/Game/Blueprints/Digger/Effects/M_Digger_Intake.M_Digger_Intake"));
+	if (SparkFinder.Succeeded())
+	{
+		Intake->SetStaticMesh(SparkFinder.Object);
+	}
+	if (IntakeMaterialFinder.Succeeded())
+	{
+		IntakeMaterial = IntakeMaterialFinder.Object;
+		Intake->SetMaterial(0, IntakeMaterial);
+	}
 	if (MeshFinder.Succeeded())
 	{
 		Mesh->SetSkeletalMesh(MeshFinder.Object);
@@ -171,7 +193,13 @@ void AOSRMSDigger::Init(AOSRMSDigManager* InManager, const FVector& StartMeters)
 	{
 		UE_LOG(LogOSRMSVoxel, Warning, TEXT("Digger: BS_Digger_Walk not found in /Game/Blueprints/Digger/Meshes."));
 	}
+	if (!IntakeMaterial)
+	{
+		UE_LOG(LogOSRMSVoxel, Warning, TEXT("Digger: M_Digger_Intake not found in /Game/Blueprints/Digger/Effects."));
+	}
 	State = EOSRMSDiggerState::Idle;
+	DockPhase = EOSRMSDockPhase::None;
+	bQueued = false;
 	bHasPath = false;
 	bLowDig = false;
 	LowerTime = 0.0f;
@@ -351,7 +379,7 @@ void AOSRMSDigger::AimAtTarget(double Dt)
 
 bool AOSRMSDigger::IsWalking() const
 {
-	return !bWaiting && (State == EOSRMSDiggerState::MovingToTarget || State == EOSRMSDiggerState::MovingToDropoff);
+	return !bWaiting && DockPhase != EOSRMSDockPhase::Unloading && (State == EOSRMSDiggerState::MovingToTarget || State == EOSRMSDiggerState::MovingToDropoff);
 }
 
 // The first other Digger that stands on the next few meters of the route.
@@ -451,6 +479,14 @@ bool AOSRMSDigger::CheckOtherDiggers(const FVector& Goal, double Dt)
 		StuckSeconds = 0.0;
 		return true;
 	}
+	// Queue up behind a Digger that waits for the HIVE connector instead of climbing over it.
+	const AOSRMSDigManager* Mgr = Manager.Get();
+	if (Mgr && State == EOSRMSDiggerState::MovingToDropoff && Blocker->bQueued && !Mgr->IsDockUser(this))
+	{
+		bWaiting = true;
+		bQueued = true;
+		return false;
+	}
 	if (Blocker == PassTarget.Get())
 	{
 		return true;
@@ -521,7 +557,7 @@ void AOSRMSDigger::UpdateLift(double Dt)
 	double Front = 0.0;
 	double Middle = 0.0;
 	double Rear = 0.0;
-	const bool bStanding = State == EOSRMSDiggerState::Digging || State == EOSRMSDiggerState::Idle;
+	const bool bStanding = State == EOSRMSDiggerState::Digging || State == EOSRMSDiggerState::Idle || bQueued;
 	const FVector Forward = GetActorForwardVector();
 	for (const AOSRMSDigger* Other : { PassTarget.Get(), PreviousPassTarget.Get() })
 	{
@@ -659,6 +695,240 @@ void AOSRMSDigger::FinishDig(AOSRMSDigManager* Mgr)
 	State = EOSRMSDiggerState::Idle;
 }
 
+void AOSRMSDigger::UpdateDropoff(AOSRMSDigManager* Mgr, double Dt)
+{
+	bQueued = false;
+	switch (DockPhase)
+	{
+	case EOSRMSDockPhase::None:
+	{
+		// First come up from the previous block.
+		if (LowerTime > 0.0f)
+		{
+			return;
+		}
+		if (Mgr->HasDock() && FVector::DistSquared(PositionMeters, Mgr->GetDropoffMeters()) < FMath::Square(DockQueueMeters)
+			&& !Mgr->ClaimDock(this))
+		{
+			bWaiting = true;
+			bQueued = true;
+			return;
+		}
+		if (MoveTowards(Mgr->GetDropoffMeters(), Dt))
+		{
+			UnloadSeconds = 0.0;
+			DockPhase = Mgr->HasDock() ? EOSRMSDockPhase::Turning : EOSRMSDockPhase::Unloading;
+		}
+		break;
+	}
+	case EOSRMSDockPhase::Turning:
+	{
+		bWaiting = false;
+		if (!Mgr->ClaimDock(this))
+		{
+			DockPhase = EOSRMSDockPhase::None;
+			return;
+		}
+		// Turn until the nose points away from the HIVE.
+		const FVector Nose = FVector::VectorPlaneProject(Mgr->GetDockNose(), SurfaceNormal).GetSafeNormal();
+		if (Nose.IsNearlyZero())
+		{
+			DockPhase = EOSRMSDockPhase::Unloading;
+			return;
+		}
+		const FQuat Wanted = FRotationMatrix::MakeFromXZ(Nose, SurfaceNormal).ToQuat();
+		const FQuat Turned = FMath::QInterpConstantTo(GetActorQuat(), Wanted, float(Dt), float(FMath::DegreesToRadians(AimDegreesPerSecond)));
+		SetActorRotation(Turned);
+		Heading = Nose;
+		if (Turned.AngularDistance(Wanted) < 0.03 || OSRMSDevIsolateNoTransform())
+		{
+			DockStart = PositionMeters;
+			DockAlpha = 0.0;
+			DockPhase = EOSRMSDockPhase::Backing;
+		}
+		break;
+	}
+	case EOSRMSDockPhase::Backing:
+	case EOSRMSDockPhase::Leaving:
+	{
+		const bool bBacking = DockPhase == EOSRMSDockPhase::Backing;
+		const FOSRMSVoxelWorld& World = OSRMSGetDebugVoxelWorld();
+		const FVector End = OSRMSSurfacePath::SnapToSurface(World, Mgr->GetDockMeters()).Position;
+		const double Length = FMath::Max(FVector::Dist(DockStart, End), 0.01);
+		DockAlpha = FMath::Clamp(DockAlpha + (bBacking ? 1.0 : -1.0) * DockSpeedMetersPerSecond * Dt / Length, 0.0, 1.0);
+		const FOSRMSPathPoint Hold = OSRMSSurfacePath::SnapToSurface(World, FMath::Lerp(DockStart, End, DockAlpha));
+		SurfaceNormal = Hold.Normal;
+		SetPose(Hold.Position, Mgr->GetDockNose());
+		if (bBacking && DockAlpha >= 1.0)
+		{
+			DockPhase = EOSRMSDockPhase::Unloading;
+		}
+		else if (!bBacking && DockAlpha <= 0.0)
+		{
+			Mgr->ReleaseDock(this);
+			DockPhase = EOSRMSDockPhase::None;
+			bHasPath = false;
+			State = EOSRMSDiggerState::Idle;
+		}
+		break;
+	}
+	case EOSRMSDockPhase::Unloading:
+	{
+		UnloadSeconds += Dt;
+		if (UnloadSeconds < UnloadSecondsFullLoad * double(GetLoadTotal()) / double(CapacityE))
+		{
+			return;
+		}
+		Mgr->Deliver(Load);
+		for (int32 i = 0; i < OSRMSVoxelConstants::ResourceCount; ++i)
+		{
+			Load[i] = 0;
+		}
+		if (Mgr->HasDock() && Mgr->IsDockUser(this))
+		{
+			DockPhase = EOSRMSDockPhase::Leaving;
+		}
+		else
+		{
+			DockPhase = EOSRMSDockPhase::None;
+			State = EOSRMSDiggerState::Idle;
+		}
+		break;
+	}
+	}
+}
+
+void AOSRMSDigger::UpdateIntake(double Seconds)
+{
+	bool bActive = IntakeMaterial && State == EOSRMSDiggerState::Digging
+		&& (!bLowDig || !HasLowDigAnimations() || LowerTime >= LowerSeconds || Lift >= 0.05);
+	const UWorld* World = GetWorld();
+	if (bActive && World && World->ViewLocationsRenderedLastFrame.Num() > 0)
+	{
+		bool bNear = false;
+		for (const FVector& View : World->ViewLocationsRenderedLastFrame)
+		{
+			bNear |= FVector::DistSquared(View, GetActorLocation()) < FMath::Square(GroundFitViewDistanceMeters * 100.0);
+		}
+		bActive = bNear;
+	}
+	if (!bActive)
+	{
+		if (Intake->IsVisible())
+		{
+			Intake->SetVisibility(false);
+		}
+		return;
+	}
+	IntakeTime += Seconds;
+
+	// The emitter moves with the front half: take the change of the spine bone compared with the model pose.
+	FTransform RefSpine = FTransform::Identity;
+	FTransform Spine = FTransform::Identity;
+	if (const USkeletalMesh* Asset = Mesh->GetSkeletalMeshAsset())
+	{
+		const FReferenceSkeleton& Skeleton = Asset->GetRefSkeleton();
+		const int32 Bone = Skeleton.FindBoneIndex(TEXT("spine"));
+		if (Bone != INDEX_NONE)
+		{
+			RefSpine = FAnimationRuntime::GetComponentSpaceTransformRefPose(Skeleton, Bone);
+			Spine = Mesh->GetSocketTransform(TEXT("spine"), RTS_Component);
+		}
+	}
+	// Model coordinates in meters (x forward, z up) to component space.
+	auto ToMesh = [&](const FVector& Point)
+		{
+			return Spine.TransformPosition(RefSpine.InverseTransformPosition(Point * 100.0));
+		};
+
+	// The cube is 1 m, so the scale of a piece is its size in meters.
+	TArray<FTransform> Pieces;
+	Pieces.Reserve(96);
+	auto AddBar = [&](const FVector& From, const FVector& To, double Thickness)
+		{
+			const FVector A = ToMesh(From);
+			const FVector B = ToMesh(To);
+			const FVector Along = B - A;
+			Pieces.Emplace(FQuat::FindBetweenNormals(FVector::ForwardVector, Along.GetSafeNormal()), (A + B) * 0.5,
+				FVector(Along.Size() / 100.0, Thickness, Thickness));
+		};
+	// Point around the centre line of the drill heads.
+	auto Around = [](double X, double Radius, double Angle)
+		{
+			return FVector(X, Radius * FMath::Cos(Angle), 0.543 + Radius * FMath::Sin(Angle));
+		};
+
+	// Glowing emitter ring.
+	constexpr double RingX = 1.198;
+	constexpr double RingRadius = 0.034;
+	for (int32 i = 0; i < 12; ++i)
+	{
+		AddBar(Around(RingX, RingRadius, UE_TWO_PI * i / 12.0), Around(RingX, RingRadius, UE_TWO_PI * (i + 1) / 12.0), 0.011);
+	}
+
+	// The rock face starts at the drill tips (model x 1.25 m), so everything stays just in front of it
+	// and starts wide enough to be seen around the drill heads.
+	constexpr double FaceX = 1.232;
+	// Keeps the lowest points above the ground.
+	auto AboveGround = [](FVector Point)
+		{
+			Point.Z = FMath::Max(Point.Z, 0.06);
+			return Point;
+		};
+
+	// Three streams through the gaps between the drill heads.
+	for (int32 Stream = 0; Stream < 3; ++Stream)
+	{
+		const double Gap = UE_PI / 6.0 + UE_TWO_PI * Stream / 3.0;
+
+		// Particles: loose on the rock face, faster towards the ring.
+		for (int32 i = 0; i < 18; ++i)
+		{
+			const double Phase = FMath::Frac(IntakeTime * 0.9 + i / 18.0 + Stream * 0.11);
+			const double Pull = Phase * Phase;
+			const double Angle = Gap + (1.0 - Pull) * 1.0 * FMath::Sin(i * 7.3 + Stream);
+			const double StartRadius = 0.52 + 0.14 * FMath::Sin(i * 3.1 + Stream * 2.0);
+			const FVector Point = Around(FMath::Lerp(FaceX, RingX, Pull), FMath::Lerp(StartRadius, RingRadius, Pull), Angle);
+			const double Size = FMath::Lerp(0.05, 0.025, Pull);
+			Pieces.Emplace(FQuat(FVector(1.0, 1.0, 1.0).GetSafeNormal(), IntakeTime * 6.0 + i), ToMesh(AboveGround(Point)), FVector(Size));
+		}
+
+		// Two jagged discharges from the ring to the rock, changing 18 times per second.
+		FRandomStream Random(FMath::FloorToInt32(IntakeTime * 18.0) * 31 + Stream * 977 + int32(GetUniqueID()));
+		for (int32 Arc = 0; Arc < 2; ++Arc)
+		{
+			const bool bSpark = Random.FRand() < 0.8f;
+			const double EndRadius = Random.FRandRange(0.42f, 0.62f);
+			const double EndAngle = Gap + Random.FRandRange(-0.9f, 0.9f);
+			FVector Previous = Around(RingX, RingRadius, Gap);
+			for (int32 i = 1; i <= 5; ++i)
+			{
+				const double T = i / 5.0;
+				FVector Next = Around(FMath::Lerp(RingX, FaceX, T), FMath::Lerp(RingRadius, EndRadius, T), FMath::Lerp(Gap, EndAngle, T));
+				if (i < 5)
+				{
+					Next += FVector(Random.FRandRange(-0.012f, 0.012f), Random.FRandRange(-0.05f, 0.05f), Random.FRandRange(-0.05f, 0.05f));
+				}
+				Next = AboveGround(Next);
+				AddBar(Previous, Next, bSpark ? 0.016 : 0.0);
+				Previous = Next;
+			}
+		}
+	}
+
+	if (Intake->GetInstanceCount() != Pieces.Num())
+	{
+		Intake->ClearInstances();
+		Intake->AddInstances(Pieces, false);
+		UE_LOG(LogOSRMSVoxel, Display, TEXT("Digger: intake effect active (%d pieces)."), Pieces.Num());
+	}
+	else
+	{
+		Intake->BatchUpdateInstancesTransforms(0, Pieces, false, true, true);
+	}
+	Intake->SetVisibility(true);
+}
+
 void AOSRMSDigger::UpdateAnimation(float TimeScale, float DeltaSeconds)
 {
 	if (!WalkAnimation || !DrillAnimation)
@@ -723,7 +993,8 @@ void AOSRMSDigger::UpdateAnimation(float TimeScale, float DeltaSeconds)
 	{
 		// The loops follow the time scale. The drills are capped lower, so their teeth do not appear to stand still.
 		const bool bDrilling = bDown || bDigging;
-		Mesh->SetPlayRate(FMath::Min(TimeScale, bDrilling ? 2.0f : 4.0f));
+		const float Direction = DockPhase == EOSRMSDockPhase::Backing ? -1.0f : 1.0f;
+		Mesh->SetPlayRate(Direction * FMath::Min(TimeScale, bDrilling ? 2.0f : 4.0f));
 		if (!Mesh->IsPlaying())
 		{
 			Mesh->Play(true);
@@ -947,19 +1218,12 @@ void AOSRMSDigger::Tick(float DeltaSeconds)
 	}
 	case EOSRMSDiggerState::MovingToDropoff:
 	{
-		if (LowerTime <= 0.0f && MoveTowards(Mgr->GetDropoffMeters(), Dt))
-		{
-			Mgr->Deliver(Load);
-			for (int32 i = 0; i < OSRMSVoxelConstants::ResourceCount; ++i)
-			{
-				Load[i] = 0;
-			}
-			State = EOSRMSDiggerState::Idle;
-		}
+		UpdateDropoff(Mgr, Dt);
 		break;
 	}
 	}
 
 	UpdateAnimation(Mgr->GetTimeScale(), DeltaSeconds);
 	UpdateGroundFit(double(DeltaSeconds) * FMath::Max(1.0, double(Mgr->GetTimeScale())));
+	UpdateIntake(double(DeltaSeconds) * FMath::Min(2.0, double(Mgr->GetTimeScale())));
 }
