@@ -57,7 +57,7 @@ AOSRMSDigManager::AOSRMSDigManager()
 	RootComponent = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 }
 
-int32 AOSRMSDigManager::AddVolume(const FOSRMSBlockCoord& Min, const FIntVector& Size, int32* OutProtectedSkipped)
+int32 AOSRMSDigManager::AddVolume(const FOSRMSBlockCoord& Min, const FIntVector& Size, int32* OutProtectedSkipped, const FIntVector& Inward)
 {
 	const FOSRMSVoxelWorld& World = OSRMSGetDebugVoxelWorld();
 	int32 Added = 0;
@@ -81,6 +81,23 @@ int32 AOSRMSDigManager::AddVolume(const FOSRMSBlockCoord& Min, const FIntVector&
 					continue;
 				}
 				Pending.Add(Coord);
+				if (Inward != FIntVector(0, 0, 0))
+				{
+					const FIntVector Local(X - Min.X, Y - Min.Y, Z - Min.Z);
+					int32 Slice = 0;
+					for (int32 Axis = 0; Axis < 3; ++Axis)
+					{
+						if (Inward[Axis] > 0)
+						{
+							Slice += Local[Axis];
+						}
+						else if (Inward[Axis] < 0)
+						{
+							Slice += Size[Axis] - 1 - Local[Axis];
+						}
+					}
+					Slices.Add(Coord, Slice);
+				}
 				if (IsExposed(Coord))
 				{
 					Available.Add(Coord);
@@ -151,6 +168,7 @@ void AOSRMSDigManager::ReleaseTarget(const FOSRMSBlockCoord& Block)
 	Claimed.Remove(Block);
 	Pending.Remove(Block);
 	Available.Remove(Block);
+	Slices.Remove(Block);
 }
 
 void AOSRMSDigManager::OnBlockDug(const FOSRMSBlockCoord& Block)
@@ -158,6 +176,7 @@ void AOSRMSDigManager::OnBlockDug(const FOSRMSBlockCoord& Block)
 	Claimed.Remove(Block);
 	Pending.Remove(Block);
 	Available.Remove(Block);
+	Slices.Remove(Block);
 	++OSRMSGetDevCounters().BlocksDug;
 	++TotalDug;
 	DirtyBlocks.Add(Block);
@@ -218,6 +237,7 @@ bool AOSRMSDigManager::FindBestTarget(const TSet<FOSRMSBlockCoord>& Source, cons
 	const FOSRMSVoxelWorld& World = OSRMSGetDebugVoxelWorld();
 	double BestDistance = 1.0e30;
 	int32 BestLayer = MIN_int32;
+	int32 BestSlice = MAX_int32;
 	bool bFound = false;
 
 	for (const FOSRMSBlockCoord& Block : Source)
@@ -245,9 +265,10 @@ bool AOSRMSDigManager::FindBestTarget(const TSet<FOSRMSBlockCoord>& Source, cons
 			continue;
 		}
 
-		// Higher layers go first; within one layer the nearest block.
+		// Front slices go first, then higher layers; within one layer the nearest block.
+		const int32 Slice = Slices.FindRef(Block);
 		const int32 Layer = Block.X * Up.X + Block.Y * Up.Y + Block.Z * Up.Z;
-		if (Layer < BestLayer)
+		if (Slice > BestSlice || (Slice == BestSlice && Layer < BestLayer))
 		{
 			continue;
 		}
@@ -260,8 +281,9 @@ bool AOSRMSDigManager::FindBestTarget(const TSet<FOSRMSBlockCoord>& Source, cons
 			}
 			const FVector Stand(double(Neighbour.X) + 0.5, double(Neighbour.Y) + 0.5, double(Neighbour.Z) + 0.5);
 			const double Distance = FVector::Dist(Stand, FromMeters);
-			if (Layer > BestLayer || Distance < BestDistance)
+			if (Slice < BestSlice || Layer > BestLayer || Distance < BestDistance)
 			{
+				BestSlice = Slice;
 				BestLayer = Layer;
 				BestDistance = Distance;
 				OutBlock = Block;

@@ -17,8 +17,9 @@ public:
 	virtual bool ShouldTickIfViewportsOnly() const override { return true; }
 
 	// Adds all solid blocks in the area to the task list. Returns the number of newly added blocks.
-	int32 AddVolume(const FOSRMSBlockCoord& Min, const FIntVector& Size, int32* OutProtectedSkipped = nullptr);
-	// Gives the nearest block of the highest layer that can be dug.
+	// With a sideways Inward direction the area is dug slice by slice from the front.
+	int32 AddVolume(const FOSRMSBlockCoord& Min, const FIntVector& Size, int32* OutProtectedSkipped = nullptr, const FIntVector& Inward = FIntVector(0, 0, 0));
+	// Gives the nearest block that can be dug: front slices first, within a slice the highest layer first.
 	bool RequestTarget(const FVector& FromMeters, FOSRMSBlockCoord& OutBlock, FVector& OutStandMeters);
 	// Only valid after RequestTarget returned false: the remaining blocks wait for the block above them.
 	bool IsWaitingForUpperBlocks() const { return Available.Num() > 0; }
@@ -67,6 +68,8 @@ public:
 private:
 	TSet<FOSRMSBlockCoord> Pending;
 	TSet<FOSRMSBlockCoord> Claimed;
+	// Distance from the front of a sideways order; blocks that are not listed count as the front slice.
+	TMap<FOSRMSBlockCoord, int32> Slices;
 	// Pending blocks that nobody has claimed and that have at least one free face.
 	TSet<FOSRMSBlockCoord> Available;
 	double LastAvailableRebuildSeconds = 0.0;
