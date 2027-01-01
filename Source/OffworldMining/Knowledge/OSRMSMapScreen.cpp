@@ -1394,11 +1394,17 @@ void AOSRMSMapScreen::RenderSideView()
 	// HIVE: bright when it lies on the plane, dim when it lies beside it.
 	{
 		const double HiveH = (SideAxis == 1) ? HiveMeters.X : HiveMeters.Y;
-		const double HalfLength = (SideAxis == 1) ? 2.5 : 1.5;
+		// Horizontal extent along the view: length along X, or the asymmetric width along Y.
+		const double MinExtent = (SideAxis == 1) ? AOSRMSStartZone::HiveHalfLengthMeters : AOSRMSStartZone::HiveLeftExtentMeters;
+		const double MaxExtent = (SideAxis == 1) ? AOSRMSStartZone::HiveHalfLengthMeters : AOSRMSStartZone::HiveRightExtentMeters;
 		const double PlaneOffset = ((SideAxis == 1) ? HiveMeters.Y : HiveMeters.X) - (double(SidePlane) + 0.5);
-		const bool bOnPlane = FMath::Abs(PlaneOffset) <= 2.0;
-		int32 X0 = FMath::FloorToInt(ToPx(HiveH - HalfLength));
-		int32 X1 = FMath::CeilToInt(ToPx(HiveH + HalfLength));
+		// Distance from the HIVE centre to the shown plane, with 0.5 m tolerance.
+		const double PlaneFromHive = -PlaneOffset;
+		const bool bOnPlane = (SideAxis == 1)
+			? (PlaneFromHive >= -(AOSRMSStartZone::HiveLeftExtentMeters + 0.5) && PlaneFromHive <= AOSRMSStartZone::HiveRightExtentMeters + 0.5)
+			: FMath::Abs(PlaneFromHive) <= AOSRMSStartZone::HiveHalfLengthMeters + 0.5;
+		int32 X0 = FMath::FloorToInt(ToPx(HiveH - MinExtent));
+		int32 X1 = FMath::CeilToInt(ToPx(HiveH + MaxExtent));
 		const int32 Y0 = FMath::FloorToInt(ToPy(HiveMeters.Z + 1.5));
 		const int32 Y1 = FMath::CeilToInt(ToPy(HiveMeters.Z - 1.5));
 		if (X1 - X0 < 3)
@@ -1521,12 +1527,12 @@ void AOSRMSMapScreen::RenderMap()
 		}
 	}
 
-	// HIVE footprint (5 m long along X, 3 m wide along Y).
+	// HIVE footprint (length along X, width along Y; wider on the printer side).
 	{
-		const int32 X0 = FMath::FloorToInt(ToPx(HiveMeters.Y - 1.5));
-		const int32 X1 = FMath::CeilToInt(ToPx(HiveMeters.Y + 1.5));
-		const int32 Y0 = FMath::FloorToInt(ToPy(HiveMeters.X + 2.5));
-		const int32 Y1 = FMath::CeilToInt(ToPy(HiveMeters.X - 2.5));
+		const int32 X0 = FMath::FloorToInt(ToPx(HiveMeters.Y - AOSRMSStartZone::HiveLeftExtentMeters));
+		const int32 X1 = FMath::CeilToInt(ToPx(HiveMeters.Y + AOSRMSStartZone::HiveRightExtentMeters));
+		const int32 Y0 = FMath::FloorToInt(ToPy(HiveMeters.X + AOSRMSStartZone::HiveHalfLengthMeters));
+		const int32 Y1 = FMath::CeilToInt(ToPy(HiveMeters.X - AOSRMSStartZone::HiveHalfLengthMeters));
 		FillRect(Pixels, X0, Y0, X1, Y1, ColHive, 0.55f);
 		OutlineRect(Pixels, X0, Y0, X1, Y1, FColor::White);
 	}

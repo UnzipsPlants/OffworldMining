@@ -25,7 +25,7 @@ namespace
 
 static FAutoConsoleCommandWithWorldAndArgs GOSRMSStartPlace(
 	TEXT("OSRMS.Start.Place"),
-	TEXT("Places the HIVE start zone on top of the asteroid: HIVE placeholder, Digger, Builder placeholder and the protected area."),
+	TEXT("Places the HIVE start zone on top of the asteroid: HIVE model, Digger, Builder placeholder and the protected area."),
 	FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			if (!World) { return; }
@@ -159,12 +159,15 @@ static FAutoConsoleCommandWithWorldAndArgs GOSRMSStartTest(
 			Check(Voxel.GetProtectedBoxCount() == 1, TEXT("Exactly one protected box exists"));
 
 			int32 HiveCount = 0, BuilderCount = 0;
+			for (TActorIterator<AActor> It(World); It; ++It)
+			{
+				if (It->ActorHasTag(TEXT("OSRMSHive"))) { ++HiveCount; }
+			}
 			for (TActorIterator<AOSRMSRobotPlaceholder> It(World); It; ++It)
 			{
-				if (It->RobotRole == TEXT("HIVE")) { ++HiveCount; }
 				if (It->RobotRole == TEXT("Builder")) { ++BuilderCount; }
 			}
-			Check(HiveCount == 1 && BuilderCount == 1, TEXT("One HIVE placeholder and one Builder placeholder exist"));
+			Check(HiveCount == 1 && BuilderCount == 1, TEXT("One HIVE and one Builder placeholder exist"));
 
 			const FOSRMSBlockCoord Below = FOSRMSVoxelWorld::WorldMetersToBlock(Centre - Zone->GetUpDirection() * (Zone->GetHiveHeightMeters() * 0.5 + 1.0));
 			Check(Voxel.GetBlockState(Below) == EOSRMSBlockState::Solid, TEXT("The block under the HIVE is Solid"));

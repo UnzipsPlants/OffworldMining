@@ -8,6 +8,7 @@
 #include "OSRMSVoxelStreamer.h"
 #include "OSRMSVoxelWorld.h"
 #include "Components/SceneComponent.h"
+#include "Components/StaticMeshComponent.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Math/RotationMatrix.h"
@@ -16,6 +17,15 @@ DEFINE_LOG_CATEGORY_STATIC(LogOSRMSStartZone, Log, All);
 
 namespace
 {
+	// Actor tag of the spawned HIVE, used by the test command.
+	const FName HiveTag(TEXT("OSRMSHive"));
+
+	// Number of mesh parts of BP_HIVE_Model (core, smelter, printer, platform, clamps, frame and two arms).
+	constexpr int32 HiveExpectedMeshes = 15;
+
+	// Distance between the HIVE port face and the centre of a docked Digger (rear connector 1.25 m behind the centre).
+	constexpr double DockClearanceMeters = 1.27;
+
 	// Point on the asteroid surface (meters from the centre) in the given direction.
 	FVector SurfacePointOf(const FOSRMSVoxelWorld& Voxel, const FVector& Direction)
 	{
@@ -133,11 +143,14 @@ bool AOSRMSStartZone::Place()
 	double MinHeight = 1.0e30;
 	double MaxHeight = -1.0e30;
 	int32 SampleCount = 0;
+	constexpr int32 WidthSteps = 4;
+	const double FootprintWidth = HiveLeftExtentMeters + HiveRightExtentMeters;
 	for (int32 Ix = -1; Ix <= 1; ++Ix)
 	{
-		for (int32 Iy = -1; Iy <= 1; ++Iy)
+		for (int32 Iy = 0; Iy <= WidthSteps; ++Iy)
 		{
-			const FVector Q = Origin + HiveForward * (double(Ix) * HiveLengthMeters * 0.5) + HiveRight * (double(Iy) * HiveWidthMeters * 0.5);
+			const double Side = -HiveLeftExtentMeters + FootprintWidth * double(Iy) / double(WidthSteps);
+			const FVector Q = Origin + HiveForward * (double(Ix) * HiveHalfLengthMeters) + HiveRight * Side;
 			const FVector S = SurfacePointOf(Voxel, Q);
 			const double H = FVector::DotProduct(S - Origin, HiveUp);
 			HeightSum += H;
@@ -160,11 +173,14 @@ bool AOSRMSStartZone::Place()
 	Box.AxisX = HiveForward;
 	Box.AxisY = HiveRight;
 	Box.AxisZ = HiveUp;
+	// The footprint is wider on the printer side, so the box centre lies to the right of the core.
+	const FVector FootprintShift = HiveRight * ((HiveRightExtentMeters - HiveLeftExtentMeters) * 0.5);
+	const double FootprintHalfWidth = (HiveLeftExtentMeters + HiveRightExtentMeters) * 0.5;
 	Box.HalfExtents = FVector(
-		HiveLengthMeters * 0.5 + ProtectMarginMeters,
-		HiveWidthMeters * 0.5 + ProtectMarginMeters,
+		HiveHalfLengthMeters + ProtectMarginMeters,
+		FootprintHalfWidth + ProtectMarginMeters,
 		(HiveHeightMeters + ProtectDepthMeters) * 0.5);
-	Box.Centre = BaseCentre + HiveUp * ((HiveHeightMeters - ProtectDepthMeters) * 0.5);
+	Box.Centre = BaseCentre + FootprintShift + HiveUp * ((HiveHeightMeters - ProtectDepthMeters) * 0.5);
 	Voxel.ClearProtectedBoxes();
 	Voxel.AddProtectedBox(Box);
 
@@ -175,10 +191,13 @@ bool AOSRMSStartZone::Place()
 			return SurfacePointOf(Voxel, D) + D * 0.5;
 		};
 
-	const double RobotForward = HiveLengthMeters * 0.5 + RobotDistanceMeters;
+	const double RobotForward = HiveHalfLengthMeters + RobotDistanceMeters;
 	const FVector DiggerStart = GroundPoint(BaseCentre + HiveForward * RobotForward - HiveRight * RobotSideOffsetMeters);
 	const FVector BuilderStart = GroundPoint(BaseCentre + HiveForward * RobotForward + HiveRight * RobotSideOffsetMeters);
-	DropoffMeters = GroundPoint(BaseCentre + HiveForward * (HiveLengthMeters * 0.5 + DropoffDistanceMeters));
+	// The Digger delivers at the smelter port (left); the printer port (right) is only stored.
+	const FVector PortSide = HiveRight * HivePortOffsetMeters;
+	DropoffMeters = GroundPoint(BaseCentre + HiveForward * (HiveHalfLengthMeters + DropoffDistanceMeters) - PortSide);
+	PrinterDockMeters = GroundPoint(BaseCentre + HiveForward * (HiveHalfLengthMeters + DockClearanceMeters) + PortSide);
 
 	// Robot routes go around the HIVE and the standing Builder.
 	OSRMSSurfacePath::ClearBlockedBoxes();
@@ -187,8 +206,8 @@ bool AOSRMSStartZone::Place()
 	HiveBlock.AxisY = HiveRight;
 	HiveBlock.AxisZ = HiveUp;
 	// Extends 1 m below the base, so no route leads under the HIVE where the ground is uneven.
-	HiveBlock.Centre = HiveCentreMeters - HiveUp * 0.5;
-	HiveBlock.HalfExtents = FVector(HiveLengthMeters * 0.5, HiveWidthMeters * 0.5, HiveHeightMeters * 0.5 + 0.5);
+	HiveBlock.Centre = HiveCentreMeters + FootprintShift - HiveUp * 0.5;
+	HiveBlock.HalfExtents = FVector(HiveHalfLengthMeters, FootprintHalfWidth, HiveHeightMeters * 0.5 + 0.5);
 	OSRMSSurfacePath::AddBlockedBox(HiveBlock);
 	FOSRMSProtectedBox BuilderBlock = HiveBlock;
 	BuilderBlock.Centre = BuilderStart;
@@ -199,15 +218,7 @@ bool AOSRMSStartZone::Place()
 	Params.ObjectFlags |= RF_Transient;
 	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 
-	// HIVE placeholder: a box of the HIVE size (the placeholder cube is 1 x 1 x 1 m at scale 1).
-	if (AOSRMSRobotPlaceholder* Hive = World->SpawnActor<AOSRMSRobotPlaceholder>(
-		AOSRMSRobotPlaceholder::StaticClass(),
-		FTransform(Rotation, MetersToWorldCm(HiveCentreMeters), FVector(HiveLengthMeters, HiveWidthMeters, HiveHeightMeters)),
-		Params))
-	{
-		Hive->RobotRole = TEXT("HIVE");
-		Spawned.Add(Hive);
-	}
+	SpawnHive(Rotation, BaseCentre);
 
 	// Builder placeholder (no behaviour yet).
 	if (AOSRMSRobotPlaceholder* Builder = World->SpawnActor<AOSRMSRobotPlaceholder>(
@@ -219,14 +230,14 @@ bool AOSRMSStartZone::Place()
 		Spawned.Add(Builder);
 	}
 
-	// The real Digger, delivering to the front of the HIVE.
+	// The real Digger, delivering at the smelter port of the HIVE.
 	AOSRMSDigManager* Manager = StartZoneFindOrSpawnManager(World);
 	AOSRMSDigger* Digger = World->SpawnActor<AOSRMSDigger>(FVector::ZeroVector, FRotator::ZeroRotator, Params);
 	if (Manager && Digger)
 	{
 		Manager->SetDropoffMeters(DropoffMeters);
-		// The rear connector of the Digger (1.25 m behind its centre) touches the front of the HIVE.
-		Manager->SetDock(GroundPoint(BaseCentre + HiveForward * (HiveLengthMeters * 0.5 + 1.27)), HiveForward);
+		// The rear connector of the Digger touches the smelter port.
+		Manager->SetDock(GroundPoint(BaseCentre + HiveForward * (HiveHalfLengthMeters + DockClearanceMeters) - PortSide), HiveForward);
 		Digger->Init(Manager, DiggerStart);
 		Spawned.Add(Digger);
 	}
@@ -241,6 +252,63 @@ bool AOSRMSStartZone::Place()
 	bPlaced = true;
 	LogStatus();
 	return true;
+}
+
+void AOSRMSStartZone::SpawnHive(const FRotator& Rotation, const FVector& BaseCentre)
+{
+	UWorld* World = GetWorld();
+	FActorSpawnParameters Params;
+	Params.ObjectFlags |= RF_Transient;
+	Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+	if (UClass* ModelClass = HiveModelClass.TryLoadClass<AActor>())
+	{
+		if (AActor* Model = World->SpawnActor<AActor>(ModelClass, FTransform(Rotation, MetersToWorldCm(BaseCentre)), Params))
+		{
+			TInlineComponentArray<UStaticMeshComponent*> Parts(Model);
+			int32 MeshCount = 0;
+			for (const UStaticMeshComponent* Part : Parts)
+			{
+				if (Part->GetStaticMesh())
+				{
+					++MeshCount;
+				}
+			}
+			if (MeshCount > 0)
+			{
+				if (MeshCount < HiveExpectedMeshes)
+				{
+					UE_LOG(LogOSRMSStartZone, Warning, TEXT("BP_HIVE_Model has only %d of %d meshes assigned."), MeshCount, HiveExpectedMeshes);
+				}
+				else
+				{
+					UE_LOG(LogOSRMSStartZone, Log, TEXT("HIVE model placed with %d meshes."), MeshCount);
+				}
+				Model->Tags.Add(HiveTag);
+				Spawned.Add(Model);
+				return;
+			}
+			UE_LOG(LogOSRMSStartZone, Warning, TEXT("BP_HIVE_Model has no meshes assigned; a placeholder box is used."));
+			Model->Destroy();
+		}
+	}
+	else
+	{
+		UE_LOG(LogOSRMSStartZone, Warning, TEXT("HIVE model class %s could not be loaded; a placeholder box is used."), *HiveModelClass.ToString());
+	}
+
+	// Fallback: a box of the footprint size (the placeholder cube is 1 x 1 x 1 m at scale 1).
+	const FVector Centre = BaseCentre
+		+ HiveRight * ((HiveRightExtentMeters - HiveLeftExtentMeters) * 0.5)
+		+ HiveUp * (HiveHeightMeters * 0.5);
+	const FVector Size(HiveHalfLengthMeters * 2.0, HiveLeftExtentMeters + HiveRightExtentMeters, HiveHeightMeters);
+	if (AOSRMSRobotPlaceholder* Box = World->SpawnActor<AOSRMSRobotPlaceholder>(
+		AOSRMSRobotPlaceholder::StaticClass(), FTransform(Rotation, MetersToWorldCm(Centre), Size), Params))
+	{
+		Box->RobotRole = TEXT("HIVE");
+		Box->Tags.Add(HiveTag);
+		Spawned.Add(Box);
+	}
 }
 
 void AOSRMSStartZone::Clear()
